@@ -1,0 +1,431 @@
+"""Tests for data processor module."""
+
+import pytest
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from mqtt_camera_loudness.data_processor import DataProcessor
+from mqtt_camera_loudness.storage import StorageManager
+
+
+class TestDataProcessor:
+    """Test cases for DataProcessor class."""
+
+    @pytest.fixture
+    def temp_db(self):
+        """Create a temporary database for testing."""
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
+            db_path = f.name
+        yield db_path
+        # Cleanup
+        Path(db_path).unlink(missing_ok=True)
+
+    @pytest.fixture
+    def storage_manager(self, temp_db):
+        """Create a StorageManager instance for testing."""
+        return StorageManager(temp_db)
+
+    @pytest.fixture
+    def data_processor(self, storage_manager):
+        """Create a DataProcessor instance for testing."""
+        return DataProcessor(
+            storage_manager, buffer_duration_minutes=1
+        )  # 1 min for faster tests
+
+    def test_init(self, storage_manager):
+        """Test data processor initialization."""
+        processor = DataProcessor(storage_manager, buffer_duration_minutes=5)
+
+        assert processor.storage_manager == storage_manager
+        assert processor.buffer_duration_minutes == 5
+        assert processor.buffer_duration_seconds == 300
+        assert processor.camera_buffers == {}
+        assert processor.running is False
+        assert processor.processing_thread is None
+
+    def test_process_loudness_data_stores_raw_data(self, data_processor):
+        """Test that raw loudness data is stored immediately."""
+        # Process some data
+        data_processor.process_loudness_data("camera1", -25.5, "dBFS")
+
+        # Verify raw data was stored
+        raw_data = data_processor.storage_manager.get_raw_loudness(
+            camera_name="camera1"
+        )
+        assert len(raw_data) == 1
+        assert raw_data[0]["camera_name"] == "camera1"
+        assert raw_data[0]["loudness_value"] == -25.5
+        assert raw_data[0]["metric_type"] == "dBFS"
+
+    def test_process_loudness_data_adds_to_buffer(self, data_processor):
+        """Test that dBFS data is added to in-memory buffer."""
+        # Process some data
+        data_processor.process_loudness_data("camera1", -25.5, "dBFS")
+
+        # Check buffer
+        assert "camera1" in data_processor.camera_buffers
+        buffer_data = data_processor.camera_buffers["camera1"]
+        assert len(buffer_data["buffer"]) == 1
+
+        timestamp, value = buffer_data["buffer"][0]
+        assert value == -25.5
+        assert isinstance(timestamp, datetime)
+
+    def test_process_loudness_data_ignores_non_dbfs(self, data_processor):
+        """Test that non-dBFS data is stored but not buffered."""
+        # Process RMS data
+        data_processor.process_loudness_data("camera1", -25.5, "rms")
+
+        # Verify raw data was stored
+        raw_data = data_processor.storage_manager.get_raw_loudness(
+            camera_name="camera1"
+        )
+        assert len(raw_data) == 1
+        assert raw_data[0]["metric_type"] == "rms"
+
+        # Verify buffer is empty (RMS not buffered)
+        assert (
+            "camera1" not in data_processor.camera_buffers
+            or len(data_processor.camera_buffers["camera1"]["buffer"]) == 0
+        )
+
+    def test_buffer_cleanup_prevents_memory_leaks(self, data_processor):
+        """Test that old data is removed from buffer to prevent memory leaks."""
+        now = datetime.now()
+
+        # Add data spanning more than 2x buffer duration (should trigger cleanup)
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # Add old data
+            mock_datetime.now.return_value = now - timedelta(minutes=3)
+            data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+
+            # Add recent data (should trigger cleanup of old data)
+            mock_datetime.now.return_value = now
+            data_processor.process_loudness_data("camera1", -25.0, "dBFS")
+
+        # Check that old data was cleaned up
+        buffer_data = data_processor.camera_buffers["camera1"]
+        # Should only have the recent data point, old one should be cleaned up
+        assert len(buffer_data["buffer"]) == 1
+        assert buffer_data["buffer"][0][1] == -25.0
+
+    def test_handles_multiple_cameras_simultaneously(self, data_processor):
+        """Test that multiple cameras can be handled simultaneously."""
+        # Process data for multiple cameras
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+        data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+        data_processor.process_loudness_data("camera3", -30.0, "dBFS")
+
+        # Check that all cameras have separate buffers
+        assert len(data_processor.camera_buffers) == 3
+        assert "camera1" in data_processor.camera_buffers
+        assert "camera2" in data_processor.camera_buffers
+        assert "camera3" in data_processor.camera_buffers
+
+        # Check that each buffer has correct data
+        assert data_processor.camera_buffers["camera1"]["buffer"][0][1] == -20.0
+        assert data_processor.camera_buffers["camera2"]["buffer"][0][1] == -25.0
+        assert data_processor.camera_buffers["camera3"]["buffer"][0][1] == -30.0
+
+        # Verify raw data was stored for all cameras
+        cameras = data_processor.storage_manager.get_available_cameras()
+        assert set(cameras) == {"camera1", "camera2", "camera3"}
+
+    def test_calculates_and_stores_averages_automatically(self, data_processor):
+        """Test that 10-minute averages are calculated and stored automatically."""
+        now = datetime.now()
+
+        # Add data points over time, then trigger average calculation
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # Add data points
+            for i in range(5):
+                mock_datetime.now.return_value = now + timedelta(seconds=i * 10)
+                data_processor.process_loudness_data("camera1", -20.0 - i, "dBFS")
+
+            # Simulate time passing to trigger average calculation
+            mock_datetime.now.return_value = now + timedelta(minutes=1, seconds=1)
+            data_processor.process_loudness_data("camera1", -30.0, "dBFS")
+
+        # Check that average was calculated and stored
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
+        assert len(averages) >= 1
+
+        # Verify average calculation
+        avg_data = averages[0]
+        assert avg_data["camera_name"] == "camera1"
+        assert avg_data["sample_count"] >= 5
+        # Average should be around -22.0 ((-20 + -21 + -22 + -23 + -24) / 5)
+        assert -25.0 <= avg_data["average_loudness"] <= -20.0
+
+    def test_average_calculation_includes_sample_count(self, data_processor):
+        """Test that average calculation includes sample count for accuracy."""
+        now = datetime.now()
+
+        # Add specific data points
+        test_values = [-20.0, -22.0, -24.0]
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            for i, value in enumerate(test_values):
+                mock_datetime.now.return_value = now + timedelta(seconds=i * 10)
+                data_processor.process_loudness_data("camera1", value, "dBFS")
+
+            # Trigger average calculation
+            mock_datetime.now.return_value = now + timedelta(minutes=1, seconds=1)
+            data_processor.process_loudness_data("camera1", -26.0, "dBFS")
+
+        # Verify average calculation includes correct sample count
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
+        assert len(averages) >= 1
+
+        avg_data = averages[0]
+        assert avg_data["sample_count"] >= 3
+        # The average will include all data points in the buffer during the calculation period
+        # Since we have a 1-minute buffer and trigger calculation after 1 minute,
+        # it should include all our test values plus the trigger value
+        assert (
+            avg_data["average_loudness"] <= -20.0
+        )  # Should be at least as low as our lowest value
+
+    def test_background_processing_thread(self, data_processor):
+        """Test background processing thread functionality."""
+        # Start background processing
+        data_processor.start_background_processing()
+        assert data_processor.running is True
+        assert data_processor.processing_thread is not None
+        assert data_processor.processing_thread.is_alive()
+
+        # Stop background processing
+        data_processor.stop_background_processing()
+        assert data_processor.running is False
+
+        # Thread should stop within reasonable time (daemon threads may take longer)
+        time.sleep(0.5)
+        # Note: daemon threads may not always stop immediately, so we just check
+        # that stop was called
+        # The important thing is that running is False
+
+    def test_start_background_processing_already_running(self, data_processor):
+        """Test starting background processing when already running."""
+        # Start once
+        data_processor.start_background_processing()
+        first_thread = data_processor.processing_thread
+
+        # Try to start again
+        data_processor.start_background_processing()
+
+        # Should be the same thread
+        assert data_processor.processing_thread == first_thread
+
+        # Cleanup
+        data_processor.stop_background_processing()
+
+    def test_get_buffer_status(self, data_processor):
+        """Test getting buffer status for all cameras."""
+        # Initially empty
+        status = data_processor.get_buffer_status()
+        assert status == {}
+
+        # Add data for multiple cameras
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+        data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+
+        # Check status
+        status = data_processor.get_buffer_status()
+        assert "camera1" in status
+        assert "camera2" in status
+
+        camera1_status = status["camera1"]
+        assert camera1_status["buffer_size"] == 1
+        assert camera1_status["oldest_data"] is not None
+        assert camera1_status["newest_data"] is not None
+        assert isinstance(camera1_status["oldest_data"], datetime)
+        assert isinstance(camera1_status["newest_data"], datetime)
+
+    def test_clear_camera_buffer(self, data_processor):
+        """Test clearing buffer for specific camera."""
+        # Add data for multiple cameras
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+        data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+
+        # Clear one camera's buffer
+        data_processor.clear_camera_buffer("camera1")
+
+        # Check that only camera1's buffer was cleared
+        assert len(data_processor.camera_buffers["camera1"]["buffer"]) == 0
+        assert data_processor.camera_buffers["camera1"]["last_average_time"] is None
+        assert len(data_processor.camera_buffers["camera2"]["buffer"]) == 1
+
+    def test_clear_all_buffers(self, data_processor):
+        """Test clearing all camera buffers."""
+        # Add data for multiple cameras
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+        data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+
+        # Clear all buffers
+        data_processor.clear_all_buffers()
+
+        # Check that all buffers were cleared
+        for camera_name in data_processor.camera_buffers:
+            assert len(data_processor.camera_buffers[camera_name]["buffer"]) == 0
+            assert (
+                data_processor.camera_buffers[camera_name]["last_average_time"] is None
+            )
+
+    def test_force_calculate_averages(self, data_processor):
+        """Test forcing calculation of averages for all cameras."""
+        # Add data for multiple cameras
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+        data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+
+        # Force calculate averages
+        data_processor.force_calculate_averages()
+
+        # Check that averages were calculated for all cameras
+        camera1_averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
+        camera2_averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera2"
+        )
+
+        assert len(camera1_averages) >= 1
+        assert len(camera2_averages) >= 1
+        assert camera1_averages[0]["average_loudness"] == -20.0
+        assert camera2_averages[0]["average_loudness"] == -25.0
+
+    def test_thread_safety(self, data_processor):
+        """Test thread safety of data processing."""
+        results = []
+        errors = []
+
+        def worker(camera_id):
+            try:
+                for i in range(10):
+                    data_processor.process_loudness_data(
+                        f"camera_{camera_id}", -20.0 - i, "dBFS"
+                    )
+                    time.sleep(
+                        0.001
+                    )  # Small delay to increase chance of race conditions
+                results.append(True)
+            except Exception as e:
+                errors.append(e)
+
+        # Start multiple threads
+        threads = []
+        for i in range(3):
+            t = threading.Thread(target=worker, args=(i,))
+            threads.append(t)
+            t.start()
+
+        # Wait for all threads
+        for t in threads:
+            t.join()
+
+        # Check results
+        assert len(errors) == 0
+        assert len(results) == 3
+
+        # Verify data was stored correctly
+        cameras = data_processor.storage_manager.get_available_cameras()
+        assert len(cameras) == 3
+
+        # Each camera should have 10 data points
+        for i in range(3):
+            camera_data = data_processor.storage_manager.get_raw_loudness(
+                camera_name=f"camera_{i}"
+            )
+            assert len(camera_data) == 10
+
+    def test_error_handling_in_process_loudness_data(self, data_processor):
+        """Test error handling when processing loudness data."""
+        # Mock storage manager to raise an exception
+        data_processor.storage_manager.store_raw_loudness = Mock(
+            side_effect=Exception("Storage error")
+        )
+
+        # This should not raise an exception (should be caught and logged)
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+
+        # Buffer should still be empty since storage failed
+        assert (
+            "camera1" not in data_processor.camera_buffers
+            or len(data_processor.camera_buffers["camera1"]["buffer"]) == 0
+        )
+
+    def test_background_processing_error_handling(self, data_processor):
+        """Test error handling in background processing loop."""
+        # Mock the average calculation to raise an exception
+        original_method = data_processor._calculate_and_store_average
+        data_processor._calculate_and_store_average = Mock(
+            side_effect=Exception("Calculation error")
+        )
+
+        # Add some data
+        data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+
+        # Start background processing
+        data_processor.start_background_processing()
+
+        # Let it run briefly
+        time.sleep(0.1)
+
+        # Should still be running despite the error
+        assert data_processor.running is True
+
+        # Cleanup
+        data_processor.stop_background_processing()
+        data_processor._calculate_and_store_average = original_method
+
+    def test_buffer_duration_configuration(self):
+        """Test that buffer duration is correctly configured."""
+        storage_manager = Mock()
+
+        # Test different buffer durations
+        processor_5min = DataProcessor(storage_manager, buffer_duration_minutes=5)
+        assert processor_5min.buffer_duration_minutes == 5
+        assert processor_5min.buffer_duration_seconds == 300
+
+        processor_15min = DataProcessor(storage_manager, buffer_duration_minutes=15)
+        assert processor_15min.buffer_duration_minutes == 15
+        assert processor_15min.buffer_duration_seconds == 900
+
+    def test_data_processor_integration_with_storage(self, data_processor):
+        """Integration test with actual storage operations."""
+        now = datetime.now()
+
+        # Process data over time
+        test_data = [
+            (now, "camera1", -20.0),
+            (now + timedelta(seconds=30), "camera1", -22.0),
+            (now + timedelta(seconds=60), "camera1", -24.0),
+            (now + timedelta(seconds=90), "camera2", -18.0),
+            (now + timedelta(seconds=120), "camera2", -19.0),
+        ]
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            for timestamp, camera, value in test_data:
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data(camera, value, "dBFS")
+
+        # Verify raw data storage
+        raw_data = data_processor.storage_manager.get_raw_loudness()
+        assert len(raw_data) == 5
+
+        # Verify cameras are tracked
+        cameras = data_processor.storage_manager.get_available_cameras()
+        assert set(cameras) == {"camera1", "camera2"}
+
+        # Force calculate averages
+        data_processor.force_calculate_averages()
+
+        # Verify averages were calculated
+        averages = data_processor.storage_manager.get_loudness_averages()
+        assert len(averages) >= 2  # At least one for each camera

@@ -11,3 +11,7 @@ When asked to work on a backlog ticket DONT do anything not mentioned in the tic
         user: <username>
         password: <password>
 If the user speaks to you in german, answer in german. But keep all project documentation and code comments in english.
+If the user just says "abfahrt!" without any further explanation do the following:
+    solve the "In progress" ticket.
+    Before starting work, check whats already done.
+    NEVER do anything not explicitly mentioned in the ticket.
