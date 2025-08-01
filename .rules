@@ -1,0 +1,12 @@
+always read @ARCHITECTURE.md before making changes.
+Do write tests for new features, but don't overdo it.
+When you think the Architecture should be changed or updated STOP to confirm with the user.
+If the user confirms you can change it but MUST update the @ARCHITECTURE.md file.
+For task planning refer to @BACKLOG.md.
+@config.yml contains the configuration for the MQTT server. You can write code that reads this file but should NEVER read it yourself.
+  Format is:
+    mqtt:
+        server: mqtt://host:port
+        user: <username>
+        password: <password>
+If the user speaks to you in german, answer in german. But keep all project documentation and code comments in english.

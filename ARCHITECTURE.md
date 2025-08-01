@@ -1,0 +1,223 @@
+# MQTT Camera Loudness Monitor - Architecture
+
+## Overview
+
+This Python service monitors loudness levels from Frigate NVR cameras via MQTT, stores the data in a SQLite database, and provides a web dashboard for visualization.
+
+## System Components
+
+### 1. MQTT Client Module (`mqtt_client.py`)
+- Connects to MQTT broker using credentials from `config.yml`
+- Subscribes to Frigate camera audio level topics
+- Handles reconnection logic
+- Emits received loudness data to the data processor
+
+**MQTT Topics Pattern:**
+- `frigate/+/audio/dBFS` - Audio level in dBFS for each camera
+- `frigate/+/audio/rms` - RMS audio level for each camera (if available)
+
+### 2. Data Processor Module (`data_processor.py`)
+- Receives raw loudness values from MQTT client
+- Maintains in-memory buffer for 10-minute interval calculations
+- Calculates rolling averages every 10 minutes
+- Forwards data to storage module
+
+**In-Memory Structure:**
+```python
+{
+    "camera_name": {
+        "buffer": [],  # List of (timestamp, loudness) tuples
+        "last_average_time": datetime
+    }
+}
+```
+
+### 3. Storage Module (`storage.py`)
+- SQLite database interface
+- Handles database initialization and migrations
+- Stores:
+  - Raw loudness readings
+  - 10-minute averaged values
+
+**Database Schema:**
+```sql
+-- Raw loudness data
+CREATE TABLE loudness_raw (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    camera_name TEXT NOT NULL,
+    timestamp DATETIME NOT NULL,
+    loudness_value REAL NOT NULL,
+    INDEX idx_camera_time (camera_name, timestamp)
+);
+
+-- 10-minute averages
+CREATE TABLE loudness_averages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    camera_name TEXT NOT NULL,
+    timestamp DATETIME NOT NULL,
+    average_loudness REAL NOT NULL,
+    sample_count INTEGER NOT NULL,
+    INDEX idx_camera_time (camera_name, timestamp)
+);
+```
+
+### 4. Web Dashboard (`web_server.py`)
+- Minimal Flask server
+- Serves static HTML/JS/CSS
+- Provides REST API endpoints for data retrieval
+- No heavy frontend framework dependencies
+
+**API Endpoints:**
+- `GET /api/cameras` - List available cameras
+- `GET /api/loudness/raw?camera=X&start=Y&end=Z` - Raw data
+- `GET /api/loudness/averaged?camera=X&start=Y&end=Z` - Averaged data
+
+### 5. Frontend (`static/`)
+- Single HTML page with embedded JavaScript
+- Uses Chart.js or similar lightweight library for graphs
+- Camera selector dropdown
+- Time range selector
+- Real-time update capability via periodic polling
+
+## Project Structure
+
+```
+mqtt-camera-loudness/
+├── pyproject.toml              # Project configuration and dependencies
+├── config.yml                 # Runtime configuration
+├── src/
+│   └── mqtt_camera_loudness/
+│       ├── __init__.py
+│       ├── main.py             # Main application entry point
+│       ├── mqtt_client.py      # MQTT client module
+│       ├── data_processor.py   # Data processing logic
+│       ├── storage.py          # Database interface
+│       ├── web_server.py       # Web dashboard server
+│       └── static/             # Frontend assets
+│           ├── index.html
+│           ├── style.css
+│           └── app.js
+├── tests/                      # Test modules
+│   ├── __init__.py
+│   ├── test_mqtt_client.py
+│   ├── test_data_processor.py
+│   └── test_storage.py
+└── README.md
+```
+
+**Entry Points:**
+- `mqtt-camera-loudness` - Main application
+- `mqtt-camera-loudness-web` - Web dashboard only
+
+## Data Flow
+
+```
+Frigate MQTT → MQTT Client → Data Processor → Storage
+                                ↓
+                        Web Dashboard ← API ← Storage
+```
+
+## Configuration
+
+**config.yml structure:**
+```yaml
+mqtt:
+  server: mqtt://host:port
+  user: username
+  password: password
+
+app:
+  database_path: ./loudness.db
+  web_port: 8080
+  buffer_duration_minutes: 10
+  data_retention_days: 30
+```
+
+## Main Application (`src/mqtt_camera_loudness/main.py`)
+- Initializes all modules
+- Manages lifecycle and graceful shutdown
+- Handles configuration loading
+- Sets up logging
+- Accessible via console script entry point
+
+## Dependencies & Package Management
+
+**Package Manager:** `uv` - Modern Python package and project manager
+- Faster than pip
+- Built-in virtual environment management
+- Lockfile support for reproducible builds
+
+**pyproject.toml Configuration:**
+```toml
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mqtt-camera-loudness"
+version = "0.1.0"
+description = "MQTT Camera Loudness Monitor"
+dependencies = [
+    "paho-mqtt>=1.6.0",
+    "pyyaml>=6.0",
+    "flask>=2.3.0",
+]
+
+[project.scripts]
+mqtt-camera-loudness = "mqtt_camera_loudness.main:main"
+mqtt-camera-loudness-web = "mqtt_camera_loudness.web_server:main"
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=7.0.0",
+    "black>=23.0.0",
+    "flake8>=6.0.0",
+]
+```
+
+**Core Dependencies:**
+- `paho-mqtt` - MQTT client
+- `sqlite3` - Built-in database (no external dependency)
+- `pyyaml` - Configuration parsing
+- `flask` - Lightweight web framework
+
+**Frontend:**
+- Chart.js (CDN) - Graphing library
+- No build tools or npm required
+
+**Development Setup:**
+```bash
+# Install uv (if not already installed)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Create project and install dependencies
+uv init mqtt-camera-loudness
+cd mqtt-camera-loudness
+uv add paho-mqtt pyyaml flask
+uv add --dev pytest black flake8
+
+# Run application
+uv run mqtt-camera-loudness
+```
+
+## Error Handling
+
+- MQTT connection failures: Exponential backoff retry
+- Database errors: Log and continue (don't crash)
+- Invalid data: Log warnings, skip processing
+- Web server errors: Return appropriate HTTP status codes
+
+## Logging
+
+- Structured logging using Python's logging module
+- Log levels: DEBUG, INFO, WARNING, ERROR
+- Separate log files for different modules
+- Rotation policy to prevent disk fill
+
+## Future Considerations
+
+- Data aggregation for longer time periods (hourly, daily)
+- Alert system for loudness thresholds
+- Export functionality (CSV, JSON)
+- WebSocket support for real-time updates
+- Docker containerization
