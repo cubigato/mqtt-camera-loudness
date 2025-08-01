@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mqtt-camera-loudness"
+version = "0.1.0"
+description = "MQTT Camera Loudness Monitor for Frigate NVR"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "MQTT Camera Loudness Monitor", email = "dev@example.com" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+requires-python = ">=3.8.1"
+dependencies = ["paho-mqtt>=1.6.0", "pyyaml>=6.0", "flask>=2.3.0"]
+
+[project.scripts]
+mqtt-camera-loudness = "mqtt_camera_loudness.main:main"
+mqtt-camera-loudness-web = "mqtt_camera_loudness.web_server:main"
+
+[project.urls]
+Homepage = "https://github.com/example/mqtt-camera-loudness"
+Repository = "https://github.com/example/mqtt-camera-loudness"
+Issues = "https://github.com/example/mqtt-camera-loudness/issues"
+
+[tool.uv]
+dev-dependencies = ["pytest>=7.0.0", "black>=23.0.0", "flake8>=6.0.0"]
+
+[tool.black]
+line-length = 88
+target-version = ['py38']
+
+[tool.flake8]
+max-line-length = 88
+extend-ignore = ["E203", "W503"]

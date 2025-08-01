@@ -73,11 +73,16 @@ CREATE TABLE loudness_averages (
 - `GET /api/loudness/averaged?camera=X&start=Y&end=Z` - Averaged data
 
 ### 5. Frontend (`static/`)
-- Single HTML page with embedded JavaScript
-- Uses Chart.js or similar lightweight library for graphs
+- Separate HTML, CSS, and JavaScript files for maintainability
+- Uses Chart.js (CDN) for interactive graphs
 - Camera selector dropdown
 - Time range selector
 - Real-time update capability via periodic polling
+
+**Frontend Structure:**
+- `index.html` - Main dashboard HTML structure
+- `style.css` - CSS styling for responsive design
+- `app.js` - JavaScript application logic and Chart.js integration
 
 ## Project Structure
 
@@ -93,10 +98,10 @@ mqtt-camera-loudness/
 │       ├── data_processor.py   # Data processing logic
 │       ├── storage.py          # Database interface
 │       ├── web_server.py       # Web dashboard server
-│       └── static/             # Frontend assets
-│           ├── index.html
-│           ├── style.css
-│           └── app.js
+│       └── static/             # Frontend assets (separate files)
+│           ├── index.html      # Main dashboard HTML
+│           ├── style.css       # CSS styling
+│           └── app.js          # JavaScript application logic
 ├── tests/                      # Test modules
 │   ├── __init__.py
 │   ├── test_mqtt_client.py
@@ -213,6 +218,55 @@ uv run mqtt-camera-loudness
 - Log levels: DEBUG, INFO, WARNING, ERROR
 - Separate log files for different modules
 - Rotation policy to prevent disk fill
+
+## Code Style and Quality Guidelines
+
+### Code Formatting
+- **Black** for Python code formatting with 88 character line length
+- **flake8** for linting with 100 character maximum line length
+- All code must pass both Black formatting and flake8 linting checks
+
+### Line Length Policy
+- **Target**: 88 characters (Black default)
+- **Maximum**: 100 characters (flake8 limit)
+- **Strategy for long lines**:
+  - Break function arguments across multiple lines
+  - Use intermediate variables for complex expressions
+  - Break long strings and template literals appropriately
+  - Split long comments across multiple lines
+
+### Import Organization
+- Remove unused imports (flake8 F401 violations)
+- Group imports: standard library, third-party, local imports
+- Use explicit imports rather than wildcard imports
+
+### Testing
+- Comprehensive test coverage for all modules
+- Tests must pass before marking tasks as complete
+- Use pytest for test execution
+- Mock external dependencies in unit tests
+
+### Development Commands
+```bash
+# Format code
+uv run black .
+
+# Check linting
+uv run flake8 src/
+
+# Run tests
+uv run pytest tests/ -v
+
+# Install in development mode
+uv sync --dev
+```
+
+### Frontend Code Organization
+- **No inline HTML/CSS/JS** in Python source files
+- **Separate files** for HTML, CSS, and JavaScript in `static/` directory
+- **Modular JavaScript** with clear function separation
+- **External CDN** for Chart.js to avoid bundling dependencies
+- **Responsive design** with mobile-friendly CSS
 
 ## Future Considerations
 
