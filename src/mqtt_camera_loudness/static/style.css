@@ -11,7 +11,7 @@ body {
     background-color: white;
     padding: 20px;
     border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
 .header {
@@ -33,7 +33,9 @@ body {
     gap: 5px;
 }
 
-select, input, button {
+select,
+input,
+button {
     padding: 8px 12px;
     border: 1px solid #ddd;
     border-radius: 4px;
@@ -125,4 +127,74 @@ button:hover {
 
 .tab-content.active {
     display: block;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 768px) {
+    .container {
+        padding: 10px;
+        margin: 10px;
+    }
+
+    .controls {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+    }
+
+    .control-group {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .control-group label {
+        margin-right: 10px;
+        min-width: 80px;
+    }
+
+    select,
+    input,
+    button {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .tabs {
+        overflow-x: auto;
+        white-space: nowrap;
+    }
+
+    .tab {
+        flex-shrink: 0;
+        padding: 8px 15px;
+    }
+
+    .stats {
+        grid-template-columns: 1fr;
+    }
+
+    .chart-container {
+        height: 300px;
+    }
+}
+
+@media (max-width: 480px) {
+    .header h1 {
+        font-size: 1.5em;
+    }
+
+    .control-group {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .control-group label {
+        margin-right: 0;
+        margin-bottom: 5px;
+    }
+
+    .chart-container {
+        height: 250px;
+    }
 }

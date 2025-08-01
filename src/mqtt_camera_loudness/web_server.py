@@ -29,10 +29,33 @@ class WebServer:
         # Configure Flask
         self.app.config["JSON_SORT_KEYS"] = False
 
+        # Enable CORS for frontend access
+        self._setup_cors()
+
         # Setup routes
         self._setup_routes()
 
         self.logger.info(f"Web server initialized on port {port}")
+
+    def _setup_cors(self) -> None:
+        """Setup CORS headers for all routes."""
+
+        @self.app.after_request
+        def after_request(response):
+            """Add CORS headers to all responses."""
+            response.headers.add("Access-Control-Allow-Origin", "*")
+            response.headers.add(
+                "Access-Control-Allow-Headers", "Content-Type,Authorization"
+            )
+            response.headers.add(
+                "Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS"
+            )
+            return response
+
+        @self.app.route("/api/<path:path>", methods=["OPTIONS"])
+        def handle_options(path):
+            """Handle preflight OPTIONS requests."""
+            return jsonify({"status": "ok"}), 200
 
     def _setup_routes(self) -> None:
         """Setup Flask routes."""
