@@ -173,13 +173,19 @@ class StorageManager:
             with self.lock:
                 with self._get_connection() as conn:
                     cursor = conn.cursor()
+                    # Convert datetime to ISO format string to avoid deprecation warning
+                    timestamp_str = (
+                        timestamp.isoformat()
+                        if isinstance(timestamp, datetime)
+                        else timestamp
+                    )
                     cursor.execute(
                         """
                         INSERT INTO loudness_raw
                         (camera_name, timestamp, loudness_value, metric_type)
                         VALUES (?, ?, ?, ?)
                     """,
-                        (camera_name, timestamp, loudness_value, metric_type),
+                        (camera_name, timestamp_str, loudness_value, metric_type),
                     )
                     conn.commit()
 
@@ -211,13 +217,19 @@ class StorageManager:
             with self.lock:
                 with self._get_connection() as conn:
                     cursor = conn.cursor()
+                    # Convert datetime to ISO format string to avoid deprecation warning
+                    timestamp_str = (
+                        timestamp.isoformat()
+                        if isinstance(timestamp, datetime)
+                        else timestamp
+                    )
                     cursor.execute(
                         """
                         INSERT INTO loudness_averages
                         (camera_name, timestamp, average_loudness, sample_count)
                         VALUES (?, ?, ?, ?)
                     """,
-                        (camera_name, timestamp, average_loudness, sample_count),
+                        (camera_name, timestamp_str, average_loudness, sample_count),
                     )
                     conn.commit()
 
@@ -261,11 +273,21 @@ class StorageManager:
 
                 if start_time:
                     query += " AND timestamp >= ?"
-                    params.append(start_time)
+                    start_time_str = (
+                        start_time.isoformat()
+                        if isinstance(start_time, datetime)
+                        else start_time
+                    )
+                    params.append(start_time_str)
 
                 if end_time:
                     query += " AND timestamp <= ?"
-                    params.append(end_time)
+                    end_time_str = (
+                        end_time.isoformat()
+                        if isinstance(end_time, datetime)
+                        else end_time
+                    )
+                    params.append(end_time_str)
 
                 query += " ORDER BY timestamp DESC"
 
@@ -313,11 +335,21 @@ class StorageManager:
 
                 if start_time:
                     query += " AND timestamp >= ?"
-                    params.append(start_time)
+                    start_time_str = (
+                        start_time.isoformat()
+                        if isinstance(start_time, datetime)
+                        else start_time
+                    )
+                    params.append(start_time_str)
 
                 if end_time:
                     query += " AND timestamp <= ?"
-                    params.append(end_time)
+                    end_time_str = (
+                        end_time.isoformat()
+                        if isinstance(end_time, datetime)
+                        else end_time
+                    )
+                    params.append(end_time_str)
 
                 query += " ORDER BY timestamp DESC"
 
@@ -439,12 +471,18 @@ class StorageManager:
                     cursor = conn.cursor()
 
                     # Delete old raw data
+                    # Convert datetime to ISO format string to avoid deprecation warning
+                    cutoff_date_str = (
+                        cutoff_date.isoformat()
+                        if isinstance(cutoff_date, datetime)
+                        else cutoff_date
+                    )
                     cursor.execute(
                         """
                         DELETE FROM loudness_raw
                         WHERE timestamp < ?
                     """,
-                        (cutoff_date,),
+                        (cutoff_date_str,),
                     )
                     raw_deleted = cursor.rowcount
 
@@ -454,7 +492,7 @@ class StorageManager:
                         DELETE FROM loudness_averages
                         WHERE timestamp < ?
                     """,
-                        (cutoff_date,),
+                        (cutoff_date_str,),
                     )
                     avg_deleted = cursor.rowcount
 

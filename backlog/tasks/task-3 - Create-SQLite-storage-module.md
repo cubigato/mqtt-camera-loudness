@@ -1,9 +1,10 @@
 ---
 id: task-3
 title: Create SQLite storage module
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2025-08-01'
+updated_date: '2025-08-01'
 labels: []
 dependencies: []
 ---

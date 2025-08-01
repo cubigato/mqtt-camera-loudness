@@ -13,9 +13,7 @@ class TestConfig:
 
     def create_temp_config(self, content: str) -> str:
         """Create a temporary config file with given content."""
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".yml", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".yml", delete=False) as f:
             f.write(content)
             return f.name
 

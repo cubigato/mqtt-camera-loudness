@@ -2,13 +2,16 @@
 
 import json
 import logging
-
 import threading
 import time
-from typing import Callable, Optional
+import warnings
+from typing import Optional, TYPE_CHECKING
 from urllib.parse import urlparse
 
 import paho.mqtt.client as mqtt
+
+if TYPE_CHECKING:
+    from . import data_processor
 
 
 class MQTTClient:
@@ -19,7 +22,7 @@ class MQTTClient:
         broker_url: str,
         username: Optional[str] = None,
         password: Optional[str] = None,
-        data_processor: Optional[Callable] = None,
+        data_processor: Optional["data_processor.DataProcessor"] = None,
     ):
         """Initialize MQTT client.
 
@@ -57,7 +60,10 @@ class MQTTClient:
 
     def _setup_client(self) -> None:
         """Setup MQTT client with callbacks."""
-        self.client = mqtt.Client()
+        # Suppress deprecation warning for CallbackAPIVersion.VERSION1
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
 
         # Set credentials if provided
         if self.username and self.password:
