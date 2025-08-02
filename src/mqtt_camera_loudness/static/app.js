@@ -342,21 +342,18 @@ function updateAveragedChart(data) {
       return;
     }
 
-    // Filter for dBFS data only and create chart points
+    // Create chart points from averaged data (no metric_type filtering needed for averages)
     const points = [];
     data.forEach((record) => {
-      // Only process dBFS data, skip RMS
-      if (record.metric_type === "dBFS") {
-        // Parse UTC timestamp from database and convert to Date object
-        const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
-        const loudness = parseFloat(record.average_loudness);
+      // Parse UTC timestamp from database and convert to Date object
+      const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
+      const loudness = parseFloat(record.average_loudness);
 
-        if (!isNaN(loudness) && !isNaN(timestamp.getTime())) {
-          points.push({
-            x: timestamp,
-            y: loudness,
-          });
-        }
+      if (!isNaN(loudness) && !isNaN(timestamp.getTime())) {
+        points.push({
+          x: timestamp,
+          y: loudness,
+        });
       }
     });
 
@@ -364,7 +361,7 @@ function updateAveragedChart(data) {
     points.sort((a, b) => a.x.getTime() - b.x.getTime());
 
     if (points.length === 0) {
-      console.warn("No averaged dBFS data found for selected time range");
+      console.warn("No averaged data found for selected time range");
       return;
     }
 
