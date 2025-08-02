@@ -84,13 +84,24 @@ class DataProcessor:
             timestamp: Timestamp of the measurement
             loudness_value: Loudness value
         """
+        # Ensure timestamp is timezone-aware (convert to UTC if naive)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+
         buffer_data = self.camera_buffers[camera_name]
         buffer_data["buffer"].append((timestamp, loudness_value))
 
         # Remove old data points (older than buffer duration)
         cutoff_time = timestamp - timedelta(seconds=self.buffer_duration_seconds * 2)
-        while buffer_data["buffer"] and buffer_data["buffer"][0][0] < cutoff_time:
-            buffer_data["buffer"].popleft()
+        while buffer_data["buffer"]:
+            buffer_timestamp = buffer_data["buffer"][0][0]
+            # Ensure buffer timestamp is timezone-aware for comparison
+            if buffer_timestamp.tzinfo is None:
+                buffer_timestamp = buffer_timestamp.replace(tzinfo=timezone.utc)
+            if buffer_timestamp < cutoff_time:
+                buffer_data["buffer"].popleft()
+            else:
+                break
 
     def _check_and_process_averages(
         self, camera_name: str, current_time: datetime
@@ -101,8 +112,16 @@ class DataProcessor:
             camera_name: Name of the camera
             current_time: Current timestamp
         """
+        # Ensure current_time is timezone-aware
+        if current_time.tzinfo is None:
+            current_time = current_time.replace(tzinfo=timezone.utc)
+
         buffer_data = self.camera_buffers[camera_name]
         last_average_time = buffer_data["last_average_time"]
+
+        # Ensure last_average_time is timezone-aware for comparison
+        if last_average_time is not None and last_average_time.tzinfo is None:
+            last_average_time = last_average_time.replace(tzinfo=timezone.utc)
 
         # Check if we need to calculate a new average
         if (
@@ -123,6 +142,10 @@ class DataProcessor:
             camera_name: Name of the camera
             end_time: End time for the averaging period
         """
+        # Ensure end_time is timezone-aware
+        if end_time.tzinfo is None:
+            end_time = end_time.replace(tzinfo=timezone.utc)
+
         buffer_data = self.camera_buffers[camera_name]
         buffer = buffer_data["buffer"]
 
@@ -134,11 +157,16 @@ class DataProcessor:
         start_time = end_time - timedelta(seconds=self.buffer_duration_seconds)
 
         # Filter data points within the averaging period
-        period_data = [
-            (timestamp, value)
-            for timestamp, value in buffer
-            if start_time <= timestamp <= end_time
-        ]
+        # Ensure timezone-aware comparison by converting timezone-naive timestamps to UTC
+        period_data = []
+        for timestamp, value in buffer:
+            # Convert timezone-naive timestamps to UTC for comparison
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=timezone.utc)
+            if start_time <= timestamp <= end_time:
+                period_data.append((timestamp, value))
+
+
 
         if not period_data:
             self.logger.debug(f"No data in averaging period for camera {camera_name}")
