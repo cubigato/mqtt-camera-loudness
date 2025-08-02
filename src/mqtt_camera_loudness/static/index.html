@@ -1,75 +1,78 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MQTT Camera Loudness Monitor</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1>MQTT Camera Loudness Monitor</h1>
-            <p>Real-time audio level monitoring for Frigate NVR cameras</p>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>MQTT Camera Loudness Monitor</title>
+        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+        <link rel="stylesheet" href="/static/style.css" />
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>MQTT Camera Loudness Monitor</h1>
+                <p>Real-time audio level monitoring for Frigate NVR cameras</p>
+            </div>
+
+            <div class="controls">
+                <div class="control-group">
+                    <label for="cameraSelect">Camera:</label>
+                    <select id="cameraSelect">
+                        <option value="">Select camera...</option>
+                    </select>
+                </div>
+                <div class="control-group">
+                    <label for="timeRange">Time Range:</label>
+                    <select id="timeRange">
+                        <option value="1h" selected>Last Hour</option>
+                        <option value="6h">Last 6 Hours</option>
+                        <option value="24h">Last 24 Hours</option>
+                        <option value="7d">Last 7 Days</option>
+                        <option value="30d">Last 30 Days</option>
+                    </select>
+                </div>
+                <div class="control-group">
+                    <label>&nbsp;</label>
+                    <button onclick="refreshData()">Refresh</button>
+                </div>
+                <div class="control-group">
+                    <label>&nbsp;</label>
+                    <button onclick="toggleAutoRefresh()" id="autoRefreshBtn">
+                        Enable Auto-refresh
+                    </button>
+                </div>
+            </div>
+
+            <div class="tabs">
+                <div class="tab active" onclick="showTab('raw')">Raw Data</div>
+                <div class="tab" onclick="showTab('averaged')">
+                    10-min Averages
+                </div>
+            </div>
+
+            <div id="rawTab" class="tab-content active">
+                <div class="chart-container">
+                    <canvas id="rawChart"></canvas>
+                </div>
+            </div>
+
+            <div id="averagedTab" class="tab-content">
+                <div class="chart-container">
+                    <canvas id="averagedChart"></canvas>
+                </div>
+            </div>
+
+            <div class="stats" id="statsContainer">
+                <!-- Stats will be populated here -->
+            </div>
+
+            <div id="loading" class="loading" style="display: none">
+                Loading...
+            </div>
+            <div id="error" class="error" style="display: none"></div>
         </div>
 
-        <div class="controls">
-            <div class="control-group">
-                <label for="cameraSelect">Camera:</label>
-                <select id="cameraSelect">
-                    <option value="">Select camera...</option>
-                </select>
-            </div>
-            <div class="control-group">
-                <label for="timeRange">Time Range:</label>
-                <select id="timeRange">
-                    <option value="1h">Last Hour</option>
-                    <option value="6h">Last 6 Hours</option>
-                    <option value="24h" selected>Last 24 Hours</option>
-                    <option value="7d">Last 7 Days</option>
-                    <option value="30d">Last 30 Days</option>
-                </select>
-            </div>
-            <div class="control-group">
-                <label>&nbsp;</label>
-                <button onclick="refreshData()">
-                    Refresh
-                </button>
-            </div>
-            <div class="control-group">
-                <label>&nbsp;</label>
-                <button onclick="toggleAutoRefresh()" id="autoRefreshBtn">
-                    Enable Auto-refresh
-                </button>
-            </div>
-        </div>
-
-        <div class="tabs">
-            <div class="tab active" onclick="showTab('raw')">Raw Data</div>
-            <div class="tab" onclick="showTab('averaged')">10-min Averages</div>
-        </div>
-
-        <div id="rawTab" class="tab-content active">
-            <div class="chart-container">
-                <canvas id="rawChart"></canvas>
-            </div>
-        </div>
-
-        <div id="averagedTab" class="tab-content">
-            <div class="chart-container">
-                <canvas id="averagedChart"></canvas>
-            </div>
-        </div>
-
-        <div class="stats" id="statsContainer">
-            <!-- Stats will be populated here -->
-        </div>
-
-        <div id="loading" class="loading" style="display: none;">Loading...</div>
-        <div id="error" class="error" style="display: none;"></div>
-    </div>
-
-    <script src="/static/app.js"></script>
-</body>
+        <script src="/static/app.js"></script>
+    </body>
 </html>

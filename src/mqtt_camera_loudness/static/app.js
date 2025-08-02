@@ -5,6 +5,14 @@ let isAutoRefresh = false;
 
 // Initialize dashboard
 document.addEventListener("DOMContentLoaded", function () {
+  // Test if Chart.js is loaded
+  if (typeof Chart === "undefined") {
+    console.error("Chart.js is not loaded!");
+    showError("Chart.js library failed to load");
+    return;
+  }
+  console.log("Chart.js loaded successfully:", Chart.version);
+
   loadCameras();
   refreshData();
 
@@ -58,6 +66,13 @@ async function refreshData() {
   hideError();
 
   try {
+    console.log(
+      "Refreshing data for camera:",
+      camera,
+      "time range:",
+      timeRange,
+    );
+
     const timeRanges = {
       "1h": 1,
       "6h": 6,
@@ -67,17 +82,28 @@ async function refreshData() {
     };
 
     const hours = timeRanges[timeRange];
-    const endTime = new Date();
+    // Use current UTC time for end time (database now stores UTC timestamps)
+    const endTimeUTC = new Date();
     const hoursInMs = hours * 60 * 60 * 1000;
-    const startTime = new Date(endTime.getTime() - hoursInMs);
+    const startTimeUTC = new Date(endTimeUTC.getTime() - hoursInMs);
+
+    console.log(
+      "Time range:",
+      timeRange,
+      "from",
+      startTimeUTC.toISOString(),
+      "to",
+      endTimeUTC.toISOString(),
+    );
 
     // Load data
     await Promise.all([
-      loadRawData(camera, startTime, endTime),
-      loadAveragedData(camera, startTime, endTime),
+      loadRawData(camera, startTimeUTC, endTimeUTC),
+      loadAveragedData(camera, startTimeUTC, endTimeUTC),
       loadStats(camera),
     ]);
   } catch (error) {
+    console.error("Error in refreshData:", error);
     showError("Error loading data: " + error.message);
   } finally {
     showLoading(false);
@@ -95,10 +121,18 @@ async function loadRawData(camera, startTime, endTime) {
     params.append("camera", camera);
   }
 
+  console.log("Loading raw data with URL:", `/api/loudness/raw?${params}`);
+
   const response = await fetch(`/api/loudness/raw?${params}`);
   const data = await response.json();
 
+  console.log("Raw data API response:", data);
+
   if (data.success) {
+    console.log("Raw data count:", data.data.length);
+    if (data.data.length === 0) {
+      console.warn("No raw data found for the selected criteria");
+    }
     updateRawChart(data.data);
   } else {
     throw new Error(data.error);
@@ -116,10 +150,21 @@ async function loadAveragedData(camera, startTime, endTime) {
     params.append("camera", camera);
   }
 
+  console.log(
+    "Loading averaged data with URL:",
+    `/api/loudness/averaged?${params}`,
+  );
+
   const response = await fetch(`/api/loudness/averaged?${params}`);
   const data = await response.json();
 
+  console.log("Averaged data API response:", data);
+
   if (data.success) {
+    console.log("Averaged data count:", data.data.length);
+    if (data.data.length === 0) {
+      console.warn("No averaged data found for the selected criteria");
+    }
     updateAveragedChart(data.data);
   } else {
     throw new Error(data.error);
@@ -143,125 +188,245 @@ async function loadStats(camera) {
 }
 
 function updateRawChart(data) {
-  const ctx = document.getElementById("rawChart").getContext("2d");
+  try {
+    console.log("updateRawChart called with", data.length, "records");
 
-  if (rawChart) {
-    rawChart.destroy();
-  }
-
-  // Group data by camera
-  const datasets = {};
-  data.reverse().forEach((record) => {
-    if (!datasets[record.camera_name]) {
-      datasets[record.camera_name] = {
-        label: record.camera_name,
-        data: [],
-        borderColor: getRandomColor(),
-        fill: false,
-        tension: 0.1,
-      };
+    const canvas = document.getElementById("rawChart");
+    if (!canvas) {
+      console.error("Raw chart canvas not found!");
+      return;
     }
 
-    datasets[record.camera_name].data.push({
-      x: new Date(record.timestamp),
-      y: record.loudness_value,
-    });
-  });
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      console.error("Could not get 2d context from raw chart canvas!");
+      return;
+    }
 
-  rawChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      datasets: Object.values(datasets),
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        title: {
-          display: true,
-          text: "Raw Loudness Data (dBFS)",
-        },
+    // Safely destroy existing chart
+    if (rawChart) {
+      console.log("Destroying existing raw chart");
+      rawChart.destroy();
+      rawChart = null;
+    }
+
+    console.log("Raw data received:", data.length, "records");
+
+    // Check if data is empty
+    if (data.length === 0) {
+      console.warn("No raw data to display");
+      return;
+    }
+
+    // Filter for dBFS data only and create chart points
+    const points = [];
+    data.forEach((record) => {
+      // Only process dBFS data, skip RMS
+      if (record.metric_type === "dBFS") {
+        // Parse UTC timestamp from database and convert to Date object
+        const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
+        const loudness = parseFloat(record.loudness_value);
+
+        if (!isNaN(loudness) && !isNaN(timestamp.getTime())) {
+          points.push({
+            x: timestamp,
+            y: loudness,
+          });
+        }
+      }
+    });
+
+    console.log("Processed", points.length, "dBFS points for chart");
+
+    // Sort by timestamp chronologically
+    points.sort((a, b) => a.x.getTime() - b.x.getTime());
+
+    if (points.length === 0) {
+      console.warn("No dBFS data found for selected time range");
+      return;
+    }
+
+    // Limit points for performance - sample if too many
+    const maxPoints = 500;
+    let sampledPoints = points;
+    if (points.length > maxPoints) {
+      const sampleRate = Math.ceil(points.length / maxPoints);
+      sampledPoints = points.filter((_, index) => index % sampleRate === 0);
+      console.log(
+        `Sampled ${sampledPoints.length} from ${points.length} points (every ${sampleRate}th point)`,
+      );
+    }
+
+    // Convert timestamps to strings for display
+    const chartData = sampledPoints.map((point) => ({
+      x: point.x.toLocaleTimeString("de-DE"),
+      y: point.y,
+    }));
+
+    rawChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: chartData.map((d) => d.x),
+        datasets: [
+          {
+            label: "Loudness (dBFS)",
+            data: chartData.map((d) => d.y),
+            borderColor: "#FF6384",
+            backgroundColor: "#FF638420",
+            fill: false,
+            tension: 0.1,
+          },
+        ],
       },
-      scales: {
-        x: {
-          type: "time",
-          time: {
-            displayFormats: {
-              minute: "HH:mm",
-              hour: "HH:mm",
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            title: {
+              display: true,
+              text: "Time (Local)",
             },
           },
-        },
-        y: {
-          title: {
-            display: true,
-            text: "Loudness (dBFS)",
+          y: {
+            title: {
+              display: true,
+              text: "Loudness (dBFS)",
+            },
+            beginAtZero: false,
           },
         },
       },
-    },
-  });
+    });
+
+    console.log("Raw chart created successfully with", points.length, "points");
+  } catch (error) {
+    console.error("Error creating raw chart:", error);
+    showError("Failed to create raw data chart: " + error.message);
+  }
 }
 
 function updateAveragedChart(data) {
-  const ctx = document.getElementById("averagedChart").getContext("2d");
+  try {
+    console.log("updateAveragedChart called with", data.length, "records");
 
-  if (averagedChart) {
-    averagedChart.destroy();
-  }
-
-  // Group data by camera
-  const datasets = {};
-  data.reverse().forEach((record) => {
-    if (!datasets[record.camera_name]) {
-      datasets[record.camera_name] = {
-        label: record.camera_name,
-        data: [],
-        borderColor: getRandomColor(),
-        fill: false,
-        tension: 0.1,
-      };
+    const canvas = document.getElementById("averagedChart");
+    if (!canvas) {
+      console.error("Averaged chart canvas not found!");
+      return;
     }
 
-    datasets[record.camera_name].data.push({
-      x: new Date(record.timestamp),
-      y: record.average_loudness,
-    });
-  });
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      console.error("Could not get 2d context from averaged chart canvas!");
+      return;
+    }
 
-  averagedChart = new Chart(ctx, {
-    type: "line",
-    data: {
-      datasets: Object.values(datasets),
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        title: {
-          display: true,
-          text: "10-Minute Average Loudness (dBFS)",
-        },
+    // Safely destroy existing chart
+    if (averagedChart) {
+      console.log("Destroying existing averaged chart");
+      averagedChart.destroy();
+      averagedChart = null;
+    }
+
+    console.log("Averaged data received:", data.length, "records");
+
+    // Check if data is empty
+    if (data.length === 0) {
+      console.warn("No averaged data to display");
+      return;
+    }
+
+    // Filter for dBFS data only and create chart points
+    const points = [];
+    data.forEach((record) => {
+      // Only process dBFS data, skip RMS
+      if (record.metric_type === "dBFS") {
+        // Parse UTC timestamp from database and convert to Date object
+        const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
+        const loudness = parseFloat(record.average_loudness);
+
+        if (!isNaN(loudness) && !isNaN(timestamp.getTime())) {
+          points.push({
+            x: timestamp,
+            y: loudness,
+          });
+        }
+      }
+    });
+
+    // Sort by timestamp chronologically
+    points.sort((a, b) => a.x.getTime() - b.x.getTime());
+
+    if (points.length === 0) {
+      console.warn("No averaged dBFS data found for selected time range");
+      return;
+    }
+
+    console.log("Processed", points.length, "averaged dBFS points for chart");
+
+    // Limit points for performance - sample if too many
+    const maxPoints = 500;
+    let sampledPoints = points;
+    if (points.length > maxPoints) {
+      const sampleRate = Math.ceil(points.length / maxPoints);
+      sampledPoints = points.filter((_, index) => index % sampleRate === 0);
+      console.log(
+        `Sampled ${sampledPoints.length} from ${points.length} averaged points (every ${sampleRate}th point)`,
+      );
+    }
+
+    // Convert timestamps to strings for display
+    const chartData = sampledPoints.map((point) => ({
+      x: point.x.toLocaleTimeString("de-DE"),
+      y: point.y,
+    }));
+
+    averagedChart = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: chartData.map((d) => d.x),
+        datasets: [
+          {
+            label: "Average Loudness (dBFS)",
+            data: chartData.map((d) => d.y),
+            borderColor: "#36A2EB",
+            backgroundColor: "#36A2EB20",
+            fill: false,
+            tension: 0.1,
+          },
+        ],
       },
-      scales: {
-        x: {
-          type: "time",
-          time: {
-            displayFormats: {
-              minute: "HH:mm",
-              hour: "HH:mm",
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: {
+            title: {
+              display: true,
+              text: "Time (Local)",
             },
           },
-        },
-        y: {
-          title: {
-            display: true,
-            text: "Average Loudness (dBFS)",
+          y: {
+            title: {
+              display: true,
+              text: "Average Loudness (dBFS)",
+            },
+            beginAtZero: false,
           },
         },
       },
-    },
-  });
+    });
+
+    console.log(
+      "Averaged chart created successfully with",
+      points.length,
+      "points",
+    );
+  } catch (error) {
+    console.error("Error creating averaged chart:", error);
+    showError("Failed to create averaged chart: " + error.message);
+  }
 }
 
 function updateStats(stats) {

@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
 
@@ -51,7 +51,7 @@ class DataProcessor:
             metric_type: Type of metric (dBFS or rms)
         """
         try:
-            current_time = datetime.now()
+            current_time = datetime.now(timezone.utc)
 
             with self.lock:
                 # Store raw data immediately
@@ -200,7 +200,7 @@ class DataProcessor:
         while self.running:
             try:
                 # Process any pending averages for cameras that haven't received data recently
-                current_time = datetime.now()
+                current_time = datetime.now(timezone.utc)
                 with self.lock:
                     for camera_name, buffer_data in self.camera_buffers.items():
                         last_average_time = buffer_data["last_average_time"]
@@ -260,7 +260,7 @@ class DataProcessor:
 
     def force_calculate_averages(self) -> None:
         """Force calculation of averages for all cameras."""
-        current_time = datetime.now()
+        current_time = datetime.now(timezone.utc)
         with self.lock:
             for camera_name, buffer_data in self.camera_buffers.items():
                 if buffer_data["buffer"]:

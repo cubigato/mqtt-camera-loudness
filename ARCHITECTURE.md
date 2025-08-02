@@ -45,7 +45,7 @@ This Python service monitors loudness levels from Frigate NVR cameras via MQTT, 
 CREATE TABLE loudness_raw (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     camera_name TEXT NOT NULL,
-    timestamp DATETIME NOT NULL,
+    timestamp DATETIME NOT NULL,  -- Stored in UTC format
     loudness_value REAL NOT NULL,
     INDEX idx_camera_time (camera_name, timestamp)
 );
@@ -54,7 +54,7 @@ CREATE TABLE loudness_raw (
 CREATE TABLE loudness_averages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     camera_name TEXT NOT NULL,
-    timestamp DATETIME NOT NULL,
+    timestamp DATETIME NOT NULL,  -- Stored in UTC format
     average_loudness REAL NOT NULL,
     sample_count INTEGER NOT NULL,
     INDEX idx_camera_time (camera_name, timestamp)
@@ -145,6 +145,37 @@ app:
 - Sets up logging
 - Accessible via console script entry point
 
+## Timezone Handling
+
+### UTC-First Architecture
+
+The system follows a UTC-first approach for all timestamp storage and processing:
+
+**Backend (Python):**
+- All timestamps use `datetime.now(timezone.utc)` for consistency
+- Database stores all timestamps in UTC format (ISO 8601)
+- API responses return UTC timestamps
+- No local timezone dependencies in backend logic
+
+**Frontend (JavaScript):**
+- Receives UTC timestamps from API
+- Converts to local time only for display purposes using `toLocaleTimeString()`
+- Time range calculations use UTC to match database timestamps
+- No timezone assumptions in data processing logic
+
+**Benefits:**
+- Immune to daylight saving time changes
+- Consistent across different server timezones
+- Simplified debugging and data analysis
+- Future-proof for timezone configuration changes
+
+### Time Flow Example
+
+```
+MQTT Data → UTC Storage → UTC API → Local Display
+  (any TZ)     (UTC)       (UTC)      (Browser TZ)
+```
+
 ## Dependencies & Package Management
 
 **Package Manager:** `uv` - Modern Python package and project manager
@@ -207,10 +238,24 @@ uv run mqtt-camera-loudness
 
 ## Error Handling
 
-- MQTT connection failures: Exponential backoff retry
-- Database errors: Log and continue (don't crash)
-- Invalid data: Log warnings, skip processing
-- Web server errors: Return appropriate HTTP status codes
+### "Let it Crash" Philosophy
+
+This project follows the "let it crash" philosophy - when something goes wrong, the system should fail fast and visibly rather than hide problems with fallbacks or default values.
+
+**Core Principles:**
+- **No silent failures** - If data is missing or invalid, don't substitute fake/test data
+- **No fallback values** - Don't provide defaults when real values aren't available
+- **Fail fast** - Let errors bubble up rather than catching and hiding them
+- **Visible failures** - Make problems obvious through logging and user-visible errors
+
+### Specific Error Handling Rules
+
+- MQTT connection failures: Exponential backoff retry (acceptable since network issues are transient)
+- Database errors: Log and crash - database corruption should be immediately visible
+- Invalid data: Log warnings and skip processing - don't substitute fake values
+- Missing data: Show empty charts/UI states - never generate placeholder data
+- Web server errors: Return appropriate HTTP status codes with real error messages
+- Configuration errors: Crash immediately with clear error messages
 
 ## Logging
 
@@ -218,6 +263,26 @@ uv run mqtt-camera-loudness
 - Log levels: DEBUG, INFO, WARNING, ERROR
 - Separate log files for different modules
 - Rotation policy to prevent disk fill
+
+## Time and Date Handling Best Practices
+
+### Python Backend Rules
+- **Always use UTC**: `datetime.now(timezone.utc)` instead of `datetime.now()`
+- **Explicit timezone handling**: Import `timezone` from `datetime` module
+- **ISO format storage**: Store timestamps as ISO 8601 strings in database
+- **No local time assumptions**: Backend should not depend on server timezone
+
+### Frontend JavaScript Rules
+- **UTC for calculations**: Use UTC timestamps for all time range calculations
+- **Local for display**: Convert to local time only when showing to users
+- **Explicit timezone handling**: Add 'Z' suffix for UTC parsing if missing
+- **Consistent API contracts**: Always expect UTC from backend APIs
+
+### Database Schema Rules
+- **UTC timestamps**: All DATETIME fields store UTC values
+- **ISO 8601 format**: Use standard format for cross-platform compatibility
+- **No timezone columns**: Avoid storing timezone information separately
+- **Consistent naming**: Use 'timestamp' for main time fields, 'created_at' for metadata
 
 ## Code Style and Quality Guidelines
 
