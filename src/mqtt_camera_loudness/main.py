@@ -6,8 +6,7 @@ import signal
 import sys
 import threading
 import time
-
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from . import config, data_processor, mqtt_client, storage, web_server
 
@@ -97,13 +96,19 @@ class Application:
 
         try:
             # Start MQTT client
-            self.mqtt_client_instance.start()
+            if self.mqtt_client_instance is not None:
+                self.mqtt_client_instance.start()
+            else:
+                raise RuntimeError("MQTT client not initialized")
 
             # Start web server in separate thread
-            self.web_thread = threading.Thread(
-                target=self.web_server_instance.start, daemon=True
-            )
-            self.web_thread.start()
+            if self.web_server_instance is not None:
+                self.web_thread = threading.Thread(
+                    target=self.web_server_instance.start, daemon=True
+                )
+                self.web_thread.start()
+            else:
+                raise RuntimeError("Web server not initialized")
 
             self.logger.info("Application started successfully")
 
@@ -187,7 +192,10 @@ def main() -> None:
     if args.web_only:
         # Start only web server
         app.logger.info("Starting in web-only mode")
-        app.web_server_instance.start()
+        if app.web_server_instance is not None:
+            app.web_server_instance.start()
+        else:
+            raise RuntimeError("Web server not initialized")
     else:
         # Start full application
         app.start()

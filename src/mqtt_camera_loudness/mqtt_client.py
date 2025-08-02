@@ -9,6 +9,7 @@ from typing import Optional, TYPE_CHECKING
 from urllib.parse import urlparse
 
 import paho.mqtt.client as mqtt
+from typing import Optional, Any, Union
 
 if TYPE_CHECKING:
     from . import data_processor
@@ -60,26 +61,60 @@ class MQTTClient:
 
     def _setup_client(self) -> None:
         """Setup MQTT client with callbacks."""
-        # Suppress deprecation warning for CallbackAPIVersion.VERSION1
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1)
+        # Check if new API is available, fallback to old API for compatibility
+        if hasattr(mqtt, 'CallbackAPIVersion'):
+            # New API (paho-mqtt >= 2.0) - use VERSION2 for modern callbacks
+            self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)  # type: ignore
+        else:
+            # Old API (paho-mqtt < 2.0)
+            self.client = mqtt.Client()
 
-        # Set credentials if provided
-        if self.username and self.password:
-            self.client.username_pw_set(self.username, self.password)
+        # Ensure client was created successfully
+        if self.client is not None:
+            # Set credentials if provided
+            if self.username and self.password:
+                self.client.username_pw_set(self.username, self.password)
 
-        # Set callbacks
-        self.client.on_connect = self._on_connect
-        self.client.on_disconnect = self._on_disconnect
-        self.client.on_message = self._on_message
-        self.client.on_log = self._on_log
+            # Set callbacks based on API version
+            if hasattr(mqtt, 'CallbackAPIVersion'):
+                # VERSION2 callbacks
+                self.client.on_connect = self._on_connect_v2  # type: ignore
+                self.client.on_disconnect = self._on_disconnect_v2  # type: ignore
+                self.client.on_message = self._on_message_v2  # type: ignore
+            else:
+                # VERSION1 callbacks
+                self.client.on_connect = self._on_connect_v1  # type: ignore
+                self.client.on_disconnect = self._on_disconnect_v1  # type: ignore
+                self.client.on_message = self._on_message_v1  # type: ignore
+            self.client.on_log = self._on_log
 
-        # Configure client options
-        self.client.reconnect_delay_set(min_delay=1, max_delay=120)
+            # Configure client options
+            self.client.reconnect_delay_set(min_delay=1, max_delay=120)
+        else:
+            raise RuntimeError("Failed to create MQTT client")
 
-    def _on_connect(self, client, userdata, flags, rc) -> None:
-        """Callback for when client connects to broker."""
+    def _on_connect_v1(self, client, userdata, flags, rc):
+        """VERSION1 callback wrapper."""
+        self._on_connect_impl(client, userdata, flags, rc, None)
+
+    def _on_connect_v2(self, client, userdata, flags, reason_code, properties):
+        """VERSION2 callback wrapper.""" 
+        # Convert ReasonCode to int with multiple fallback strategies
+        try:
+            if hasattr(reason_code, 'value'):
+                rc = reason_code.value
+            elif hasattr(reason_code, '_value'):
+                rc = reason_code._value
+            else:
+                rc = int(reason_code)
+        except (TypeError, ValueError, AttributeError):
+            # Fallback: treat as 0 (success) if conversion fails
+            self.logger.warning(f"Could not convert reason_code {reason_code}, assuming success")
+            rc = 0
+        self._on_connect_impl(client, userdata, flags, rc, properties)
+
+    def _on_connect_impl(self, client, userdata, flags, rc, properties):
+        """Internal connect handler for both API versions."""
         if rc == 0:
             self.connected = True
             self.reconnect_delay = 1.0  # Reset reconnect delay
@@ -101,8 +136,28 @@ class MQTTClient:
             error_msg = error_messages.get(rc, f"Connection failed with code {rc}")
             self.logger.error(f"Failed to connect to MQTT broker: {error_msg}")
 
-    def _on_disconnect(self, client, userdata, rc) -> None:
-        """Callback for when client disconnects from broker."""
+    def _on_disconnect_v1(self, client, userdata, rc):
+        """VERSION1 callback wrapper."""
+        self._on_disconnect_impl(client, userdata, rc, None)
+
+    def _on_disconnect_v2(self, client, userdata, flags, reason_code, properties):
+        """VERSION2 callback wrapper."""
+        # Convert ReasonCode to int with multiple fallback strategies
+        try:
+            if hasattr(reason_code, 'value'):
+                rc = reason_code.value
+            elif hasattr(reason_code, '_value'):
+                rc = reason_code._value
+            else:
+                rc = int(reason_code)
+        except (TypeError, ValueError, AttributeError):
+            # Fallback: treat as non-zero (error) for disconnect
+            self.logger.warning(f"Could not convert reason_code {reason_code}, assuming error")
+            rc = 1
+        self._on_disconnect_impl(client, userdata, rc, properties)
+
+    def _on_disconnect_impl(self, client, userdata, rc, properties):
+        """Internal disconnect handler for both API versions."""
         self.connected = False
         if rc != 0:
             self.logger.warning(f"Unexpected disconnect from MQTT broker (code {rc})")
@@ -111,8 +166,16 @@ class MQTTClient:
         else:
             self.logger.info("Disconnected from MQTT broker")
 
-    def _on_message(self, client, userdata, msg) -> None:
-        """Callback for when a message is received."""
+    def _on_message_v1(self, client, userdata, msg):
+        """VERSION1 callback wrapper."""
+        self._on_message_impl(client, userdata, msg, None)
+
+    def _on_message_v2(self, client, userdata, msg):
+        """VERSION2 callback wrapper."""
+        self._on_message_impl(client, userdata, msg, None)
+
+    def _on_message_impl(self, client, userdata, msg, properties):
+        """Internal message handler for both API versions."""
         try:
             # Parse topic to extract camera name and metric type
             topic_parts = msg.topic.split("/")
@@ -123,14 +186,26 @@ class MQTTClient:
                 # Parse message payload
                 try:
                     # Try to parse as JSON first
-                    payload = json.loads(msg.payload.decode("utf-8"))
+                    payload_str = msg.payload.decode("utf-8")
+                    payload: Union[dict, Any] = json.loads(payload_str)
+                    
                     if isinstance(payload, dict) and "value" in payload:
-                        loudness_value = float(payload["value"])
-                    else:
+                        value = payload["value"]
+                        if isinstance(value, (int, float, str)):
+                            loudness_value = float(value)
+                        else:
+                            raise ValueError(f"Invalid value type: {type(value)}")
+                    elif isinstance(payload, (int, float, str)):
                         loudness_value = float(payload)
-                except (json.JSONDecodeError, KeyError):
+                    else:
+                        raise ValueError(f"Unexpected payload format: {type(payload)}")
+                except (json.JSONDecodeError, KeyError, ValueError) as e:
                     # Fall back to parsing as plain float
-                    loudness_value = float(msg.payload.decode("utf-8"))
+                    try:
+                        loudness_value = float(msg.payload.decode("utf-8"))
+                    except (ValueError, UnicodeDecodeError) as parse_error:
+                        self.logger.error(f"Failed to parse payload: {parse_error}")
+                        return
 
                 self.logger.debug(
                     f"Received audio data: camera={camera_name}, "
@@ -184,10 +259,14 @@ class MQTTClient:
 
             try:
                 self.logger.info("Attempting to reconnect to MQTT broker...")
-                self.client.reconnect()
-                # If reconnect() doesn't raise an exception, connection callback
-                # will handle the rest
-                break
+                if self.client is not None:
+                    self.client.reconnect()
+                    # If reconnect() doesn't raise an exception, connection callback
+                    # will handle the rest
+                    break
+                else:
+                    self.logger.error("MQTT client is None, cannot reconnect")
+                    break
             except Exception as e:
                 self.logger.warning(f"Reconnection attempt failed: {e}")
                 # Increase delay for next attempt (exponential backoff)
@@ -204,8 +283,11 @@ class MQTTClient:
         self.logger.info(f"Starting MQTT client, connecting to {self.host}:{self.port}")
 
         try:
-            self.client.connect(self.host, self.port, 60)
-            self.client.loop_start()
+            if self.client is not None:
+                self.client.connect(self.host, self.port, 60)
+                self.client.loop_start()
+            else:
+                raise RuntimeError("MQTT client not initialized")
         except Exception as e:
             self.logger.error(f"Failed to start MQTT client: {e}")
             self.running = False

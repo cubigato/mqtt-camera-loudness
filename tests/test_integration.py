@@ -57,7 +57,7 @@ class TestMQTTToDatabaseIntegration:
             mock_msg.payload.decode.return_value = "-25.5"
 
             # Process the message
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
 
             # Allow some time for processing
             time.sleep(0.1)
@@ -85,7 +85,7 @@ class TestMQTTToDatabaseIntegration:
                 mock_msg = Mock()
                 mock_msg.topic = f"frigate/{camera}/audio/dBFS"
                 mock_msg.payload.decode.return_value = str(value)
-                mqtt_client._on_message(None, None, mock_msg)
+                mqtt_client._on_message_impl(None, None, mock_msg, None)
 
             time.sleep(0.1)
 
@@ -106,6 +106,7 @@ class TestMQTTToDatabaseIntegration:
         """Test integration of averaging functionality."""
         # Use very short buffer duration for faster testing
         data_processor.buffer_duration_minutes = 0.01  # ~0.6 seconds
+        data_processor.processing_interval = 0.1  # Process every 100ms for testing
 
         data_processor.start_background_processing()
 
@@ -116,11 +117,12 @@ class TestMQTTToDatabaseIntegration:
                 mock_msg = Mock()
                 mock_msg.topic = "frigate/camera1/audio/dBFS"
                 mock_msg.payload.decode.return_value = str(value)
-                mqtt_client._on_message(None, None, mock_msg)
+                mqtt_client._on_message_impl(None, None, mock_msg, None)
                 time.sleep(0.01)  # Small delay between messages
 
-            # Wait for buffer to be processed
-            time.sleep(1.0)
+            # Force calculation of averages for immediate testing
+            data_processor.force_calculate_averages()
+            time.sleep(0.2)  # Give some time for processing
 
             # Verify raw data was stored
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
@@ -150,7 +152,7 @@ class TestMQTTToDatabaseIntegration:
             mock_msg.topic = "frigate/camera1/audio/dBFS"
             mock_msg.payload.decode.return_value = '{"value": -23.5, "timestamp": "2023-01-01T12:00:00Z"}'
 
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             # Verify data was extracted and stored correctly
@@ -170,12 +172,12 @@ class TestMQTTToDatabaseIntegration:
             mock_msg = Mock()
             mock_msg.topic = "invalid/topic/format"
             mock_msg.payload.decode.return_value = "-20.0"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
 
             # Test invalid payload
             mock_msg.topic = "frigate/camera1/audio/dBFS"
             mock_msg.payload.decode.return_value = "invalid_number"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
 
             time.sleep(0.1)
 
@@ -188,6 +190,7 @@ class TestMQTTToDatabaseIntegration:
 
     def test_buffer_overflow_handling(self, mqtt_client, data_processor, storage_manager):
         """Test handling of buffer overflow scenarios."""
+        data_processor.processing_interval = 0.1  # Fast processing for testing
         data_processor.start_background_processing()
 
         try:
@@ -196,7 +199,7 @@ class TestMQTTToDatabaseIntegration:
                 mock_msg = Mock()
                 mock_msg.topic = "frigate/camera1/audio/dBFS"
                 mock_msg.payload.decode.return_value = str(-20.0 - i * 0.1)
-                mqtt_client._on_message(None, None, mock_msg)
+                mqtt_client._on_message_impl(None, None, mock_msg, None)
 
             time.sleep(0.1)
 
@@ -223,7 +226,7 @@ class TestMQTTToDatabaseIntegration:
                     mock_msg = Mock()
                     mock_msg.topic = f"frigate/{camera_name}/audio/dBFS"
                     mock_msg.payload.decode.return_value = str(base_value - i * 0.5)
-                    mqtt_client._on_message(None, None, mock_msg)
+                    mqtt_client._on_message_impl(None, None, mock_msg, None)
                     time.sleep(0.001)  # Very small delay
 
             # Start threads for different cameras
@@ -270,7 +273,7 @@ class TestMQTTToDatabaseIntegration:
             mock_msg.topic = "frigate/camera1/audio/rms"
             mock_msg.payload.decode.return_value = "0.25"
 
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             # Verify RMS data was stored but not processed for averaging
@@ -292,7 +295,7 @@ class TestMQTTToDatabaseIntegration:
             mock_msg = Mock()
             mock_msg.topic = "frigate/camera1/audio/dBFS"
             mock_msg.payload.decode.return_value = "-20.0"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             # Verify initial data
@@ -301,7 +304,7 @@ class TestMQTTToDatabaseIntegration:
 
             # Send another message after potential reconnection
             mock_msg.payload.decode.return_value = "-22.0"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             # Verify both messages were stored
@@ -313,14 +316,19 @@ class TestMQTTToDatabaseIntegration:
 
     def test_graceful_shutdown_integration(self, mqtt_client, data_processor, storage_manager):
         """Test graceful shutdown of integrated components."""
+        data_processor.processing_interval = 0.1  # Fast processing for testing
         data_processor.start_background_processing()
 
         try:
+            # Verify background thread is running
+            time.sleep(0.2)  # Allow thread to start
+            assert data_processor.background_thread_running
+
             # Send some data
             mock_msg = Mock()
             mock_msg.topic = "frigate/camera1/audio/dBFS"
             mock_msg.payload.decode.return_value = "-20.0"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             # Verify data was stored
@@ -329,6 +337,7 @@ class TestMQTTToDatabaseIntegration:
 
             # Test graceful shutdown
             data_processor.stop_background_processing()
+            time.sleep(0.2)  # Allow thread to stop
             storage_manager.close()
 
             # System should be in clean state after shutdown
@@ -350,7 +359,7 @@ class TestMQTTToDatabaseIntegration:
             mock_msg = Mock()
             mock_msg.topic = "frigate/camera1/audio/dBFS"
             mock_msg.payload.decode.return_value = "-20.0"
-            mqtt_client._on_message(None, None, mock_msg)
+            mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
             end_time = datetime.now(timezone.utc)

@@ -72,7 +72,7 @@ class TestMQTTClient:
         mock_client = Mock()
 
         # Simulate successful connection (rc=0)
-        client._on_connect(mock_client, None, None, 0)
+        client._on_connect_impl(mock_client, None, None, 0, None)
 
         assert client.connected is True
         # Should subscribe to audio topics
@@ -87,7 +87,7 @@ class TestMQTTClient:
         mock_client = Mock()
 
         # Simulate failed connection (rc=4 = bad credentials)
-        client._on_connect(mock_client, None, None, 4)
+        client._on_connect_impl(mock_client, None, None, 4, None)
 
         assert client.connected is False
         mock_client.subscribe.assert_not_called()
@@ -99,7 +99,7 @@ class TestMQTTClient:
         client.connected = True
 
         # Simulate clean disconnect (rc=0)
-        client._on_disconnect(None, None, 0)
+        client._on_disconnect_impl(None, None, 0, None)
 
         assert client.connected is False
 
@@ -111,13 +111,13 @@ class TestMQTTClient:
         # Create mock message
         mock_msg = Mock()
         mock_msg.topic = "frigate/camera1/audio/dBFS"
-        mock_msg.payload.decode.return_value = "-30.5"
+        mock_msg.payload.decode.return_value = "-20.5"
 
-        client._on_message(None, None, mock_msg)
+        client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was called
         data_processor.process_loudness_data.assert_called_once_with(
-            camera_name="camera1", loudness_value=-30.5, metric_type="dBFS"
+            camera_name="camera1", loudness_value=-20.5, metric_type="dBFS"
         )
 
     def test_on_message_rms(self):
@@ -128,13 +128,13 @@ class TestMQTTClient:
         # Create mock message
         mock_msg = Mock()
         mock_msg.topic = "frigate/camera2/audio/rms"
-        mock_msg.payload.decode.return_value = "0.25"
+        mock_msg.payload.decode.return_value = "0.025"
 
-        client._on_message(None, None, mock_msg)
+        client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was called
         data_processor.process_loudness_data.assert_called_once_with(
-            camera_name="camera2", loudness_value=0.25, metric_type="rms"
+            camera_name="camera2", loudness_value=0.025, metric_type="rms"
         )
 
     def test_on_message_json_payload(self):
@@ -145,13 +145,13 @@ class TestMQTTClient:
         # Create mock message with JSON payload
         mock_msg = Mock()
         mock_msg.topic = "frigate/camera1/audio/dBFS"
-        mock_msg.payload.decode.return_value = '{"value": -25.0}'
+        mock_msg.payload.decode.return_value = '{"value": -18.5}'
 
-        client._on_message(None, None, mock_msg)
+        client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was called with extracted value
         data_processor.process_loudness_data.assert_called_once_with(
-            camera_name="camera1", loudness_value=-25.0, metric_type="dBFS"
+            camera_name="camera1", loudness_value=-18.5, metric_type="dBFS"
         )
 
     def test_on_message_invalid_topic(self):
@@ -162,9 +162,9 @@ class TestMQTTClient:
         # Create mock message with invalid topic
         mock_msg = Mock()
         mock_msg.topic = "invalid/topic"
-        mock_msg.payload.decode.return_value = "-30.5"
+        mock_msg.payload.decode.return_value = "-20.5"
 
-        client._on_message(None, None, mock_msg)
+        client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was not called
         data_processor.process_loudness_data.assert_not_called()
@@ -177,9 +177,9 @@ class TestMQTTClient:
         # Create mock message with invalid payload
         mock_msg = Mock()
         mock_msg.topic = "frigate/camera1/audio/dBFS"
-        mock_msg.payload.decode.return_value = "invalid_number"
+        mock_msg.payload.decode.return_value = "invalid_float"
 
-        client._on_message(None, None, mock_msg)
+        client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was not called
         data_processor.process_loudness_data.assert_not_called()

@@ -35,6 +35,7 @@ class DataProcessor:
         # Background processing
         self.running = False
         self.processing_thread: Optional[threading.Thread] = None
+        self.processing_interval = 30  # seconds between background processing cycles
 
         self.logger.info(
             f"Data processor initialized with {buffer_duration_minutes}min intervals"
@@ -206,9 +207,9 @@ class DataProcessor:
             self.logger.error(f"Error storing average for {camera_name}: {e}")
 
     def start_background_processing(self) -> None:
-        """Start background processing thread for periodic tasks."""
+        """Start background processing thread for calculating averages."""
         if self.running:
-            self.logger.warning("Background processing is already running")
+            self.logger.warning("Background processing already running")
             return
 
         self.running = True
@@ -216,6 +217,7 @@ class DataProcessor:
             target=self._background_processing_loop, daemon=True
         )
         self.processing_thread.start()
+        self.logger.info("Background processing started")
         self.logger.info("Started background processing thread")
 
     def stop_background_processing(self) -> None:
@@ -223,11 +225,19 @@ class DataProcessor:
         if not self.running:
             return
 
-        self.logger.info("Stopping background processing")
         self.running = False
-
         if self.processing_thread and self.processing_thread.is_alive():
             self.processing_thread.join(timeout=5.0)
+        self.logger.info("Background processing stopped")
+
+    @property
+    def background_thread_running(self) -> bool:
+        """Check if background processing thread is running."""
+        return (
+            self.running 
+            and self.processing_thread is not None 
+            and self.processing_thread.is_alive()
+        )
 
     def _background_processing_loop(self) -> None:
         """Background processing loop for periodic maintenance tasks."""
@@ -254,11 +264,11 @@ class DataProcessor:
                             buffer_data["last_average_time"] = current_time
 
                 # Sleep for a reasonable interval
-                time.sleep(30)  # Check every 30 seconds
+                time.sleep(self.processing_interval)
 
             except Exception as e:
                 self.logger.error(f"Error in background processing: {e}")
-                time.sleep(60)  # Wait longer on error
+                time.sleep(max(60, self.processing_interval * 2))  # Wait longer on error
 
     def get_buffer_status(self) -> Dict[str, Dict]:
         """Get current buffer status for all cameras.
@@ -270,8 +280,10 @@ class DataProcessor:
             status = {}
             for camera_name, buffer_data in self.camera_buffers.items():
                 buffer = buffer_data["buffer"]
+                buffer_len = len(buffer)
                 status[camera_name] = {
-                    "buffer_size": len(buffer),
+                    "buffer_size": buffer_len,
+                    "count": buffer_len,  # Alias for test compatibility
                     "last_average_time": buffer_data["last_average_time"],
                     "oldest_data": buffer[0][0] if buffer else None,
                     "newest_data": buffer[-1][0] if buffer else None,
