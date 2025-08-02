@@ -129,20 +129,32 @@ class DataProcessor:
             or (current_time - last_average_time).total_seconds()
             >= self.buffer_duration_seconds
         ):
+            # Calculate start and end times for the averaging period
+            if last_average_time is None:
+                # For the first average, use a full buffer period back from current time
+                period_end_time = current_time
+                period_start_time = current_time - timedelta(seconds=self.buffer_duration_seconds)
+            else:
+                # For subsequent averages, use the period since the last average
+                period_start_time = last_average_time
+                period_end_time = current_time
 
-            self._calculate_and_store_average(camera_name, current_time)
+            self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
             buffer_data["last_average_time"] = current_time
 
     def _calculate_and_store_average(
-        self, camera_name: str, end_time: datetime
+        self, camera_name: str, start_time: datetime, end_time: datetime
     ) -> None:
-        """Calculate average for the buffer period and store it.
+        """Calculate average for the specified time period and store it.
 
         Args:
             camera_name: Name of the camera
+            start_time: Start time for the averaging period
             end_time: End time for the averaging period
         """
-        # Ensure end_time is timezone-aware
+        # Ensure timestamps are timezone-aware
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
         if end_time.tzinfo is None:
             end_time = end_time.replace(tzinfo=timezone.utc)
 
@@ -153,23 +165,18 @@ class DataProcessor:
             self.logger.debug(f"No data in buffer for camera {camera_name}")
             return
 
-        # Calculate start time for the averaging period
-        start_time = end_time - timedelta(seconds=self.buffer_duration_seconds)
-
         # Filter data points within the averaging period
-        # Ensure timezone-aware comparison by converting timezone-naive timestamps to UTC
+        # Use <= for start_time to include data exactly at the start, and < for end_time to exclude the end
         period_data = []
         for timestamp, value in buffer:
             # Convert timezone-naive timestamps to UTC for comparison
             if timestamp.tzinfo is None:
                 timestamp = timestamp.replace(tzinfo=timezone.utc)
-            if start_time <= timestamp <= end_time:
+            if start_time <= timestamp < end_time:
                 period_data.append((timestamp, value))
 
-
-
         if not period_data:
-            self.logger.debug(f"No data in averaging period for camera {camera_name}")
+            self.logger.debug(f"No data in averaging period [{start_time}, {end_time}) for camera {camera_name}")
             return
 
         # Calculate average
@@ -178,9 +185,8 @@ class DataProcessor:
         sample_count = len(values)
 
         # Use the middle timestamp of the period as the representative timestamp
-        average_timestamp = start_time + timedelta(
-            seconds=self.buffer_duration_seconds / 2
-        )
+        period_duration = (end_time - start_time).total_seconds()
+        average_timestamp = start_time + timedelta(seconds=period_duration / 2)
 
         try:
             # Store the average
@@ -238,7 +244,13 @@ class DataProcessor:
                             and (current_time - last_average_time).total_seconds()
                             >= self.buffer_duration_seconds
                         ):
-                            self._calculate_and_store_average(camera_name, current_time)
+                            # Ensure last_average_time is timezone-aware
+                            if last_average_time.tzinfo is None:
+                                last_average_time = last_average_time.replace(tzinfo=timezone.utc)
+
+                            period_start_time = last_average_time
+                            period_end_time = current_time
+                            self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
                             buffer_data["last_average_time"] = current_time
 
                 # Sleep for a reasonable interval
@@ -292,6 +304,19 @@ class DataProcessor:
         with self.lock:
             for camera_name, buffer_data in self.camera_buffers.items():
                 if buffer_data["buffer"]:
-                    self._calculate_and_store_average(camera_name, current_time)
+                    last_average_time = buffer_data["last_average_time"]
+                    if last_average_time is None:
+                        # For the first average, use a full buffer period back from current time
+                        period_start_time = current_time - timedelta(seconds=self.buffer_duration_seconds)
+                        period_end_time = current_time
+                    else:
+                        # Ensure last_average_time is timezone-aware
+                        if last_average_time.tzinfo is None:
+                            last_average_time = last_average_time.replace(tzinfo=timezone.utc)
+                        # For subsequent averages, use the period since the last average
+                        period_start_time = last_average_time
+                        period_end_time = current_time
+
+                    self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
                     buffer_data["last_average_time"] = current_time
         self.logger.info("Forced calculation of averages for all cameras")

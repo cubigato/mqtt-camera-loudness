@@ -415,17 +415,165 @@ class TestDataProcessor:
                 mock_datetime.now.return_value = timestamp
                 data_processor.process_loudness_data(camera, value, "dBFS")
 
-        # Verify raw data storage
-        raw_data = data_processor.storage_manager.get_raw_loudness()
-        assert len(raw_data) == 5
+            # Verify raw data storage
+            raw_data = data_processor.storage_manager.get_raw_loudness()
+            assert len(raw_data) == 5
 
-        # Verify cameras are tracked
-        cameras = data_processor.storage_manager.get_available_cameras()
-        assert set(cameras) == {"camera1", "camera2"}
+            # Verify cameras are tracked
+            cameras = data_processor.storage_manager.get_available_cameras()
+            assert set(cameras) == {"camera1", "camera2"}
 
-        # Force calculate averages
-        data_processor.force_calculate_averages()
+            # Force calculate averages - use the last timestamp for consistency
+            mock_datetime.now.return_value = now + timedelta(seconds=120)
+            data_processor.force_calculate_averages()
 
         # Verify averages were calculated
         averages = data_processor.storage_manager.get_loudness_averages()
         assert len(averages) >= 2  # At least one for each camera
+
+    def test_timing_logic_with_correct_time_windows(self, data_processor):
+        """Test that the timing logic uses correct time windows for averaging."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)  # Noon on Jan 1, 2025
+
+        # Test data points spread over 90 seconds (1.5 minutes)
+        test_data = [
+            (base_time, -20.0),                    # 12:00:00
+            (base_time + timedelta(seconds=10), -21.0),  # 12:00:10
+            (base_time + timedelta(seconds=20), -22.0),  # 12:00:20
+            (base_time + timedelta(seconds=30), -23.0),  # 12:00:30
+            (base_time + timedelta(seconds=40), -24.0),  # 12:00:40
+            (base_time + timedelta(seconds=50), -25.0),  # 12:00:50
+        ]
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # Add data points
+            for timestamp, value in test_data:
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data("camera1", value, "dBFS")
+
+            # Trigger average calculation after buffer duration (1 minute + 1 second)
+            trigger_time = base_time + timedelta(seconds=61)
+            mock_datetime.now.return_value = trigger_time
+            data_processor.process_loudness_data("camera1", -26.0, "dBFS")
+
+        # Verify average was calculated and includes all data points in the time window
+        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        assert len(averages) >= 1
+
+        avg_data = averages[0]
+        assert avg_data["camera_name"] == "camera1"
+
+        # Should include all 6 data points from the first minute [12:00:00, 12:01:00)
+        assert avg_data["sample_count"] == 6
+
+        # Verify the average calculation: (-20 + -21 + -22 + -23 + -24 + -25) / 6 = -22.5
+        expected_average = (-20.0 + -21.0 + -22.0 + -23.0 + -24.0 + -25.0) / 6
+        assert abs(avg_data["average_loudness"] - expected_average) < 0.01
+
+    def test_subsequent_averages_use_correct_periods(self, data_processor):
+        """Test that subsequent averages use correct time periods."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # First batch of data points (minute 1)
+            for i in range(3):
+                timestamp = base_time + timedelta(seconds=i * 10)
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data("camera1", -20.0 - i, "dBFS")
+
+            # Trigger first average
+            first_trigger = base_time + timedelta(seconds=61)
+            mock_datetime.now.return_value = first_trigger
+            data_processor.process_loudness_data("camera1", -30.0, "dBFS")
+
+            # Second batch of data points (minute 2)
+            for i in range(4):
+                timestamp = base_time + timedelta(seconds=70 + i * 10)
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data("camera1", -40.0 - i, "dBFS")
+
+            # Trigger second average
+            second_trigger = base_time + timedelta(seconds=121)
+            mock_datetime.now.return_value = second_trigger
+            data_processor.process_loudness_data("camera1", -50.0, "dBFS")
+
+        # Verify we have two averages
+        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        assert len(averages) >= 2
+
+        # First average should include the first 3 data points
+        first_avg = averages[0]
+        assert first_avg["sample_count"] == 3
+
+        # Second average should include the period between first and second trigger
+        second_avg = averages[1]
+        assert second_avg["sample_count"] >= 4  # Should include the 4 data points + trigger point
+
+    def test_time_window_boundaries_are_correct(self, data_processor):
+        """Test that time window boundaries work correctly (inclusive start, exclusive end)."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # Add data points exactly at boundaries
+            boundary_data = [
+                (base_time, -20.0),                           # Start boundary - should be included
+                (base_time + timedelta(seconds=30), -25.0),   # Middle - should be included
+                (base_time + timedelta(seconds=60), -30.0),   # End boundary - should NOT be included
+            ]
+
+            for timestamp, value in boundary_data:
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data("camera1", value, "dBFS")
+
+            # Trigger average exactly at the 60-second mark
+            mock_datetime.now.return_value = base_time + timedelta(seconds=60)
+            data_processor.process_loudness_data("camera1", -35.0, "dBFS")
+
+        # Verify average calculation
+        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        assert len(averages) >= 1
+
+        avg_data = averages[0]
+        # Should include only the first 2 data points (base_time and base_time+30s)
+        # The point at base_time+60s should not be included as it's the end boundary
+        assert avg_data["sample_count"] == 2
+
+        # Average should be (-20 + -25) / 2 = -22.5
+        expected_average = (-20.0 + -25.0) / 2
+        assert abs(avg_data["average_loudness"] - expected_average) < 0.01
+
+    def test_force_calculate_averages_with_correct_timing(self, data_processor):
+        """Test that force_calculate_averages uses correct timing logic."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)
+
+        # Add some data points without triggering automatic averages
+        test_data = [
+            (base_time, -20.0),
+            (base_time + timedelta(seconds=15), -22.0),
+            (base_time + timedelta(seconds=30), -24.0),
+            (base_time + timedelta(seconds=45), -26.0),
+        ]
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            for timestamp, value in test_data:
+                mock_datetime.now.return_value = timestamp
+                data_processor.process_loudness_data("camera1", value, "dBFS")
+
+            # Force calculate averages at a specific time
+            force_time = base_time + timedelta(seconds=50)
+            mock_datetime.now.return_value = force_time
+            data_processor.force_calculate_averages()
+
+        # Verify average was calculated
+        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        assert len(averages) >= 1
+
+        avg_data = averages[0]
+        # Since this is the first average and no previous last_average_time exists,
+        # it should look back one full buffer duration (60 seconds) from force_time
+        # So it should include all 4 data points
+        assert avg_data["sample_count"] == 4
+
+        # Verify the average calculation
+        expected_average = (-20.0 + -22.0 + -24.0 + -26.0) / 4
+        assert abs(avg_data["average_loudness"] - expected_average) < 0.01
