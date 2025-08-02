@@ -114,7 +114,7 @@ async function loadRawData(camera, startTime, endTime) {
   const params = new URLSearchParams({
     start: startTime.toISOString(),
     end: endTime.toISOString(),
-    limit: "10000",
+    limit: "100000",
   });
 
   if (camera) {
@@ -143,7 +143,7 @@ async function loadAveragedData(camera, startTime, endTime) {
   const params = new URLSearchParams({
     start: startTime.toISOString(),
     end: endTime.toISOString(),
-    limit: "10000",
+    limit: "100000",
   });
 
   if (camera) {
@@ -247,7 +247,7 @@ function updateRawChart(data) {
     }
 
     // Limit points for performance - sample if too many
-    const maxPoints = 500;
+    const maxPoints = 5000;
     let sampledPoints = points;
     if (points.length > maxPoints) {
       const sampleRate = Math.ceil(points.length / maxPoints);
@@ -257,9 +257,14 @@ function updateRawChart(data) {
       );
     }
 
-    // Convert timestamps to strings for display
+    // Convert timestamps to strings for display (UTC time to avoid timezone conversion)
     const chartData = sampledPoints.map((point) => ({
-      x: point.x.toLocaleTimeString("de-DE"),
+      x:
+        point.x
+          .toISOString()
+          .replace("T", " ")
+          .replace("Z", " UTC")
+          .substring(0, 19) + " UTC",
       y: point.y,
     }));
 
@@ -285,7 +290,7 @@ function updateRawChart(data) {
           x: {
             title: {
               display: true,
-              text: "Time (Local)",
+              text: "Date & Time (UTC)",
             },
           },
           y: {
@@ -366,7 +371,7 @@ function updateAveragedChart(data) {
     console.log("Processed", points.length, "averaged dBFS points for chart");
 
     // Limit points for performance - sample if too many
-    const maxPoints = 500;
+    const maxPoints = 5000;
     let sampledPoints = points;
     if (points.length > maxPoints) {
       const sampleRate = Math.ceil(points.length / maxPoints);
@@ -376,9 +381,14 @@ function updateAveragedChart(data) {
       );
     }
 
-    // Convert timestamps to strings for display
+    // Convert timestamps to strings for display (UTC time to avoid timezone conversion)
     const chartData = sampledPoints.map((point) => ({
-      x: point.x.toLocaleTimeString("de-DE"),
+      x:
+        point.x
+          .toISOString()
+          .replace("T", " ")
+          .replace("Z", " UTC")
+          .substring(0, 19) + " UTC",
       y: point.y,
     }));
 
@@ -404,7 +414,7 @@ function updateAveragedChart(data) {
           x: {
             title: {
               display: true,
-              text: "Time (Local)",
+              text: "Date & Time (UTC)",
             },
           },
           y: {
