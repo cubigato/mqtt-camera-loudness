@@ -1,22 +1,139 @@
+:root {
+    /* Light theme colors */
+    --bg-primary: #f5f5f5;
+    --bg-secondary: #ffffff;
+    --bg-tertiary: #f8f9fa;
+    --text-primary: #333333;
+    --text-secondary: #666666;
+    --text-muted: #999999;
+    --border-color: #dddddd;
+    --border-light: #eeeeee;
+    --accent-primary: #007bff;
+    --accent-hover: #0056b3;
+    --shadow: rgba(0, 0, 0, 0.1);
+    --error-bg: #f8d7da;
+    --error-text: #721c24;
+    --chart-bg: #ffffff;
+    --stat-border: #007bff;
+}
+
+/* Dark theme colors */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg-primary: #1a1a1a;
+        --bg-secondary: #2d2d2d;
+        --bg-tertiary: #3a3a3a;
+        --text-primary: #ffffff;
+        --text-secondary: #cccccc;
+        --text-muted: #888888;
+        --border-color: #555555;
+        --border-light: #444444;
+        --accent-primary: #4a9eff;
+        --accent-hover: #357abd;
+        --shadow: rgba(0, 0, 0, 0.3);
+        --error-bg: #4a1e1e;
+        --error-text: #ff9999;
+        --chart-bg: #2d2d2d;
+        --stat-border: #4a9eff;
+    }
+}
+
+/* Manual dark theme override */
+[data-theme="dark"] {
+    --bg-primary: #1a1a1a;
+    --bg-secondary: #2d2d2d;
+    --bg-tertiary: #3a3a3a;
+    --text-primary: #ffffff;
+    --text-secondary: #cccccc;
+    --text-muted: #888888;
+    --border-color: #555555;
+    --border-light: #444444;
+    --accent-primary: #4a9eff;
+    --accent-hover: #357abd;
+    --shadow: rgba(0, 0, 0, 0.3);
+    --error-bg: #4a1e1e;
+    --error-text: #ff9999;
+    --chart-bg: #2d2d2d;
+    --stat-border: #4a9eff;
+}
+
+/* Manual light theme override */
+[data-theme="light"] {
+    --bg-primary: #f5f5f5;
+    --bg-secondary: #ffffff;
+    --bg-tertiary: #f8f9fa;
+    --text-primary: #333333;
+    --text-secondary: #666666;
+    --text-muted: #999999;
+    --border-color: #dddddd;
+    --border-light: #eeeeee;
+    --accent-primary: #007bff;
+    --accent-hover: #0056b3;
+    --shadow: rgba(0, 0, 0, 0.1);
+    --error-bg: #f8d7da;
+    --error-text: #721c24;
+    --chart-bg: #ffffff;
+    --stat-border: #007bff;
+}
+
 body {
     font-family: Arial, sans-serif;
     margin: 0;
     padding: 20px;
-    background-color: #f5f5f5;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    transition:
+        background-color 0.3s ease,
+        color 0.3s ease;
 }
 
 .container {
     max-width: 1200px;
     margin: 0 auto;
-    background-color: white;
+    background-color: var(--bg-secondary);
     padding: 20px;
     border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    box-shadow: 0 2px 4px var(--shadow);
+    transition:
+        background-color 0.3s ease,
+        box-shadow 0.3s ease;
 }
 
 .header {
     text-align: center;
     margin-bottom: 30px;
+    position: relative;
+}
+
+.header h1 {
+    color: var(--text-primary);
+    margin-bottom: 10px;
+}
+
+.header p {
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+.theme-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 8px 12px;
+    cursor: pointer;
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+    transition: all 0.3s ease;
+    font-size: 14px;
+}
+
+.theme-toggle:hover {
+    background-color: var(--accent-primary);
+    color: white;
+    border-color: var(--accent-primary);
 }
 
 .controls {
@@ -33,30 +150,60 @@ body {
     gap: 5px;
 }
 
+.control-group label {
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 500;
+}
+
 select,
 input,
 button {
     padding: 8px 12px;
-    border: 1px solid #ddd;
+    border: 1px solid var(--border-color);
     border-radius: 4px;
     font-size: 14px;
+    background-color: var(--bg-secondary);
+    color: var(--text-primary);
+    transition: all 0.3s ease;
+}
+
+select:focus,
+input:focus,
+button:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.2);
+}
+
+select:hover,
+input:hover {
+    border-color: var(--accent-primary);
 }
 
 button {
-    background-color: #007bff;
+    background-color: var(--accent-primary);
     color: white;
     border: none;
     cursor: pointer;
 }
 
 button:hover {
-    background-color: #0056b3;
+    background-color: var(--accent-hover);
+}
+
+button:active {
+    transform: translateY(1px);
 }
 
 .chart-container {
     position: relative;
     height: 400px;
     margin-bottom: 30px;
+    background-color: var(--chart-bg);
+    border-radius: 6px;
+    padding: 10px;
+    transition: background-color 0.3s ease;
 }
 
 .stats {
@@ -67,58 +214,81 @@ button:hover {
 }
 
 .stat-card {
-    background-color: #f8f9fa;
+    background-color: var(--bg-tertiary);
     padding: 15px;
     border-radius: 6px;
-    border-left: 4px solid #007bff;
+    border-left: 4px solid var(--stat-border);
+    transition: all 0.3s ease;
+}
+
+.stat-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px var(--shadow);
 }
 
 .stat-title {
     font-weight: bold;
-    color: #333;
+    color: var(--text-primary);
     margin-bottom: 10px;
 }
 
 .stat-value {
     font-size: 24px;
-    color: #007bff;
+    color: var(--accent-primary);
     margin-bottom: 5px;
+    font-weight: 600;
 }
 
 .stat-label {
-    color: #666;
+    color: var(--text-muted);
     font-size: 12px;
 }
 
 .loading {
     text-align: center;
-    color: #666;
+    color: var(--text-secondary);
     padding: 20px;
 }
 
 .error {
-    background-color: #f8d7da;
-    color: #721c24;
+    background-color: var(--error-bg);
+    color: var(--error-text);
     padding: 10px;
     border-radius: 4px;
     margin: 10px 0;
+    border: 1px solid var(--error-text);
+    transition: all 0.3s ease;
 }
 
 .tabs {
     display: flex;
     margin-bottom: 20px;
-    border-bottom: 1px solid #ddd;
+    border-bottom: 1px solid var(--border-color);
+    transition: border-color 0.3s ease;
 }
 
 .tab {
     padding: 10px 20px;
     cursor: pointer;
     border-bottom: 3px solid transparent;
+    color: var(--text-secondary);
+    transition: all 0.3s ease;
+    background: none;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    border-radius: 0;
+}
+
+.tab:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
 }
 
 .tab.active {
-    border-bottom-color: #007bff;
-    background-color: #f8f9fa;
+    border-bottom-color: var(--accent-primary);
+    background-color: var(--bg-tertiary);
+    color: var(--text-primary);
 }
 
 .tab-content {
@@ -134,6 +304,16 @@ button:hover {
     .container {
         padding: 10px;
         margin: 10px;
+    }
+
+    .header {
+        margin-bottom: 20px;
+    }
+
+    .theme-toggle {
+        position: static;
+        margin-top: 10px;
+        width: 100%;
     }
 
     .controls {
@@ -176,10 +356,15 @@ button:hover {
 
     .chart-container {
         height: 300px;
+        padding: 5px;
     }
 }
 
 @media (max-width: 480px) {
+    body {
+        padding: 10px;
+    }
+
     .header h1 {
         font-size: 1.5em;
     }
@@ -197,4 +382,41 @@ button:hover {
     .chart-container {
         height: 250px;
     }
+
+    .theme-toggle {
+        font-size: 12px;
+        padding: 6px 10px;
+    }
+}
+
+/* Smooth transitions for theme changes */
+* {
+    transition:
+        background-color 0.3s ease,
+        color 0.3s ease,
+        border-color 0.3s ease;
+}
+
+/* Ensure chart containers have proper backgrounds */
+canvas {
+    background-color: transparent !important;
+}
+
+/* Custom scrollbar for dark theme */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--bg-tertiary);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
 }

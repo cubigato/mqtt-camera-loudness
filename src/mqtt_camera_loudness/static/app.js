@@ -2,6 +2,7 @@ let rawChart = null;
 let averagedChart = null;
 let autoRefreshInterval = null;
 let isAutoRefresh = false;
+let currentTheme = "auto";
 
 // Initialize dashboard
 document.addEventListener("DOMContentLoaded", function () {
@@ -12,6 +13,9 @@ document.addEventListener("DOMContentLoaded", function () {
     return;
   }
   console.log("Chart.js loaded successfully:", Chart.version);
+
+  // Initialize theme
+  initializeTheme();
 
   loadCameras();
   refreshData();
@@ -264,6 +268,8 @@ function updateRawChart(data) {
       y: point.y,
     }));
 
+    const themeOptions = getThemeAwareChartOptions();
+
     rawChart = new Chart(ctx, {
       type: "line",
       data: {
@@ -282,16 +288,25 @@ function updateRawChart(data) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        ...themeOptions,
         scales: {
+          ...themeOptions.scales,
           x: {
+            ...themeOptions.scales.x,
             title: {
+              ...themeOptions.scales.x.title,
               display: true,
               text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
-            ticks: getTickConfigForTimeRange(),
+            ticks: {
+              ...themeOptions.scales.x.ticks,
+              ...getTickConfigForTimeRange(),
+            },
           },
           y: {
+            ...themeOptions.scales.y,
             title: {
+              ...themeOptions.scales.y.title,
               display: true,
               text: "Loudness (dBFS)",
             },
@@ -382,6 +397,8 @@ function updateAveragedChart(data) {
       y: point.y,
     }));
 
+    const themeOptions = getThemeAwareChartOptions();
+
     averagedChart = new Chart(ctx, {
       type: "line",
       data: {
@@ -400,16 +417,25 @@ function updateAveragedChart(data) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        ...themeOptions,
         scales: {
+          ...themeOptions.scales,
           x: {
+            ...themeOptions.scales.x,
             title: {
+              ...themeOptions.scales.x.title,
               display: true,
               text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
-            ticks: getTickConfigForTimeRange(),
+            ticks: {
+              ...themeOptions.scales.x.ticks,
+              ...getTickConfigForTimeRange(),
+            },
           },
           y: {
+            ...themeOptions.scales.y,
             title: {
+              ...themeOptions.scales.y.title,
               display: true,
               text: "Average Loudness (dBFS)",
             },
@@ -574,4 +600,120 @@ function getRandomColor() {
     "#C9CBCF",
   ];
   return colors[Math.floor(Math.random() * colors.length)];
+}
+
+// Theme management functions
+function initializeTheme() {
+  // Get saved theme preference or default to auto
+  const savedTheme = localStorage.getItem("theme") || "auto";
+  currentTheme = savedTheme;
+
+  applyTheme(savedTheme);
+  updateThemeToggleButton(savedTheme);
+}
+
+function toggleTheme() {
+  // Cycle through themes: auto -> light -> dark -> auto
+  let newTheme;
+  switch (currentTheme) {
+    case "auto":
+      newTheme = "light";
+      break;
+    case "light":
+      newTheme = "dark";
+      break;
+    case "dark":
+      newTheme = "auto";
+      break;
+    default:
+      newTheme = "auto";
+  }
+
+  currentTheme = newTheme;
+  localStorage.setItem("theme", newTheme);
+  applyTheme(newTheme);
+  updateThemeToggleButton(newTheme);
+
+  // Refresh charts to apply new theme colors
+  setTimeout(() => {
+    refreshData();
+  }, 100);
+}
+
+function applyTheme(theme) {
+  const html = document.documentElement;
+
+  // Remove existing theme attributes
+  html.removeAttribute("data-theme");
+
+  // Apply new theme
+  if (theme === "light") {
+    html.setAttribute("data-theme", "light");
+  } else if (theme === "dark") {
+    html.setAttribute("data-theme", "dark");
+  }
+  // For 'auto', let CSS prefers-color-scheme handle it
+}
+
+function updateThemeToggleButton(theme) {
+  const button = document.getElementById("themeToggle");
+
+  switch (theme) {
+    case "auto":
+      button.innerHTML = "🌓 Auto";
+      button.title = "Theme: Auto (follows system preference)";
+      break;
+    case "light":
+      button.innerHTML = "☀️ Light";
+      button.title = "Theme: Light";
+      break;
+    case "dark":
+      button.innerHTML = "🌙 Dark";
+      button.title = "Theme: Dark";
+      break;
+  }
+}
+
+function getThemeAwareChartOptions() {
+  // Get current effective theme colors
+  const computedStyle = getComputedStyle(document.documentElement);
+  const textColor = computedStyle.getPropertyValue("--text-primary").trim();
+  const mutedColor = computedStyle.getPropertyValue("--text-muted").trim();
+  const borderColor = computedStyle.getPropertyValue("--border-color").trim();
+
+  return {
+    plugins: {
+      legend: {
+        labels: {
+          color: textColor,
+        },
+      },
+    },
+    scales: {
+      x: {
+        ticks: {
+          color: mutedColor,
+        },
+        grid: {
+          color: borderColor,
+          borderColor: borderColor,
+        },
+        title: {
+          color: textColor,
+        },
+      },
+      y: {
+        ticks: {
+          color: mutedColor,
+        },
+        grid: {
+          color: borderColor,
+          borderColor: borderColor,
+        },
+        title: {
+          color: textColor,
+        },
+      },
+    },
+  };
 }
