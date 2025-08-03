@@ -508,6 +508,7 @@ function toggleAutoRefresh() {
 
   if (isAutoRefresh) {
     clearInterval(autoRefreshInterval);
+    autoRefreshInterval = null;
     btn.textContent = "Enable Auto-refresh";
     isAutoRefresh = false;
   } else {
@@ -552,40 +553,155 @@ function getTickConfigForTimeRange() {
 
 function createOptimizedTimeLabel(timestamp, index, allPoints) {
   const currentDate = new Date(timestamp);
+  const timeRange = document.getElementById("timeRange").value;
 
-  // Format time part
-  const timeStr = currentDate.toLocaleString("en-US", {
+  // Round time based on the current time range
+  const roundedDate = roundTimeForRange(currentDate, timeRange);
+
+  // Format time part with rounded time
+  const timeStr = roundedDate.toLocaleString("en-US", {
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
     hour12: false,
   });
 
-  // Check if we need to show date
-  let showDate = false;
+  // Check if we need to show date based on time range
+  let showDate = shouldShowDateForTimeRange(
+    timeRange,
+    index,
+    roundedDate,
+    allPoints,
+  );
 
+  if (showDate) {
+    // Format date as yyyy-mm-dd
+    const dateStr = roundedDate.toLocaleDateString("en-CA"); // en-CA gives yyyy-mm-dd format
+    return `${dateStr} ${timeStr}`;
+  } else {
+    return timeStr;
+  }
+}
+
+function roundTimeForRange(date, timeRange) {
+  const roundedDate = new Date(date);
+
+  switch (timeRange) {
+    case "1h":
+      // Round to nearest 10 minutes
+      const minutes10 = roundedDate.getMinutes();
+      const rounded10 = Math.round(minutes10 / 10) * 10;
+      if (rounded10 === 60) {
+        roundedDate.setHours(roundedDate.getHours() + 1);
+        roundedDate.setMinutes(0, 0, 0);
+      } else {
+        roundedDate.setMinutes(rounded10, 0, 0);
+      }
+      break;
+
+    case "6h":
+      // Round to nearest 30 minutes
+      const minutes30 = roundedDate.getMinutes();
+      const rounded30 = Math.round(minutes30 / 30) * 30;
+      if (rounded30 === 60) {
+        roundedDate.setHours(roundedDate.getHours() + 1);
+        roundedDate.setMinutes(0, 0, 0);
+      } else {
+        roundedDate.setMinutes(rounded30, 0, 0);
+      }
+      break;
+
+    case "24h":
+      // Round to nearest hour
+      const minutes60 = roundedDate.getMinutes();
+      if (minutes60 >= 30) {
+        roundedDate.setHours(roundedDate.getHours() + 1);
+      }
+      roundedDate.setMinutes(0, 0, 0);
+      break;
+
+    case "7d":
+      // Round to nearest 6 hours (00:00, 06:00, 12:00, 18:00)
+      const hour = roundedDate.getHours();
+      let roundedHour;
+      if (hour < 3) {
+        roundedHour = 0;
+      } else if (hour < 9) {
+        roundedHour = 6;
+      } else if (hour < 15) {
+        roundedHour = 12;
+      } else if (hour < 21) {
+        roundedHour = 18;
+      } else {
+        roundedHour = 0;
+        roundedDate.setDate(roundedDate.getDate() + 1);
+      }
+      roundedDate.setHours(roundedHour, 0, 0, 0);
+      break;
+
+    case "30d":
+      // Round to daily intervals at 12:00
+      if (roundedDate.getHours() >= 18) {
+        // After 18:00, round to next day 12:00
+        roundedDate.setDate(roundedDate.getDate() + 1);
+      }
+      roundedDate.setHours(12, 0, 0, 0);
+      break;
+
+    default:
+      // Fallback: round to nearest 5 minutes
+      const minutes5 = roundedDate.getMinutes();
+      const rounded5 = Math.round(minutes5 / 5) * 5;
+      if (rounded5 === 60) {
+        roundedDate.setHours(roundedDate.getHours() + 1);
+        roundedDate.setMinutes(0, 0, 0);
+      } else {
+        roundedDate.setMinutes(rounded5, 0, 0);
+      }
+      break;
+  }
+
+  return roundedDate;
+}
+
+function shouldShowDateForTimeRange(timeRange, index, currentDate, allPoints) {
   // Always show date on first point
   if (index === 0) {
-    showDate = true;
-  } else {
-    // Show date if day changed from previous point
+    return true;
+  }
+
+  // For 30d range, always show dates since we're dealing with long periods
+  if (timeRange === "30d") {
+    return true;
+  }
+
+  // For 7d range, show date every day or when day changes
+  if (timeRange === "7d") {
+    if (index > 0) {
+      const prevDate = new Date(allPoints[index - 1].x);
+      if (
+        currentDate.getDate() !== prevDate.getDate() ||
+        currentDate.getMonth() !== prevDate.getMonth() ||
+        currentDate.getFullYear() !== prevDate.getFullYear()
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // For shorter ranges (1h, 6h, 24h), only show date when day changes
+  if (index > 0) {
     const prevDate = new Date(allPoints[index - 1].x);
     if (
       currentDate.getDate() !== prevDate.getDate() ||
       currentDate.getMonth() !== prevDate.getMonth() ||
       currentDate.getFullYear() !== prevDate.getFullYear()
     ) {
-      showDate = true;
+      return true;
     }
   }
 
-  if (showDate) {
-    // Format date as yyyy-mm-dd
-    const dateStr = currentDate.toLocaleDateString("en-CA"); // en-CA gives yyyy-mm-dd format
-    return `${dateStr} ${timeStr}`;
-  } else {
-    return timeStr;
-  }
+  return false;
 }
 
 function getRandomColor() {
