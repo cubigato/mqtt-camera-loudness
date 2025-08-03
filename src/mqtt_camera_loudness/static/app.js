@@ -258,18 +258,9 @@ function updateRawChart(data) {
       );
     }
 
-    // Convert timestamps to local timezone for display
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const chartData = sampledPoints.map((point) => ({
-      x: point.x.toLocaleString("en-US", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        timeZoneName: "short",
-      }),
+    // Create optimized labels with date only on first tick and day changes
+    const chartData = sampledPoints.map((point, index) => ({
+      x: createOptimizedTimeLabel(point.x, index, sampledPoints),
       y: point.y,
     }));
 
@@ -297,6 +288,7 @@ function updateRawChart(data) {
               display: true,
               text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
+            ticks: getTickConfigForTimeRange(),
           },
           y: {
             title: {
@@ -384,18 +376,9 @@ function updateAveragedChart(data) {
       );
     }
 
-    // Convert timestamps to local timezone for display
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const chartData = sampledPoints.map((point) => ({
-      x: point.x.toLocaleString("en-US", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        timeZoneName: "short",
-      }),
+    // Create optimized labels with date only on first tick and day changes
+    const chartData = sampledPoints.map((point, index) => ({
+      x: createOptimizedTimeLabel(point.x, index, sampledPoints),
       y: point.y,
     }));
 
@@ -423,6 +406,7 @@ function updateAveragedChart(data) {
               display: true,
               text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
+            ticks: getTickConfigForTimeRange(),
           },
           y: {
             title: {
@@ -519,6 +503,63 @@ function showError(message) {
 
 function hideError() {
   document.getElementById("error").style.display = "none";
+}
+
+function getTickConfigForTimeRange() {
+  const timeRange = document.getElementById("timeRange").value;
+
+  switch (timeRange) {
+    case "1h":
+      return { maxTicksLimit: 7 };
+    case "6h":
+      return { maxTicksLimit: 13 };
+    case "24h":
+      return { maxTicksLimit: 24 };
+    case "7d":
+      return { maxTicksLimit: 15 };
+    case "30d":
+      return { maxTicksLimit: 16 };
+    default:
+      return { maxTicksLimit: 10 };
+  }
+}
+
+function createOptimizedTimeLabel(timestamp, index, allPoints) {
+  const currentDate = new Date(timestamp);
+
+  // Format time part
+  const timeStr = currentDate.toLocaleString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+
+  // Check if we need to show date
+  let showDate = false;
+
+  // Always show date on first point
+  if (index === 0) {
+    showDate = true;
+  } else {
+    // Show date if day changed from previous point
+    const prevDate = new Date(allPoints[index - 1].x);
+    if (
+      currentDate.getDate() !== prevDate.getDate() ||
+      currentDate.getMonth() !== prevDate.getMonth() ||
+      currentDate.getFullYear() !== prevDate.getFullYear()
+    ) {
+      showDate = true;
+    }
+  }
+
+  if (showDate) {
+    // Format date as yyyy-mm-dd
+    const dateStr = currentDate.toLocaleDateString("en-CA"); // en-CA gives yyyy-mm-dd format
+    return `${dateStr} ${timeStr}`;
+  } else {
+    return timeStr;
+  }
 }
 
 function getRandomColor() {
