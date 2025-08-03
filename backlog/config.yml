@@ -1,0 +1,7 @@
+project_name: "MQTT Camera Loudness Monitor"
+auto_commit: false
+default_editor: ""
+remote_operations: true
+web_ui:
+  port: 6420
+  auto_open: true
