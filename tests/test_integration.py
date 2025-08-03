@@ -128,7 +128,9 @@ class TestMQTTToDatabaseIntegration:
 
             # Verify raw data was stored (throttled to first value only)
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
-            assert len(raw_data) == 1  # Only first value stored due to 10-second throttling
+            assert (
+                len(raw_data) == 1
+            )  # Only first value stored due to 10-second throttling
             assert raw_data[0]["loudness_value"] == values[0]  # Should be first value
 
             # Verify average was calculated and stored
@@ -140,7 +142,9 @@ class TestMQTTToDatabaseIntegration:
                 expected_avg = sum(values) / len(values)
                 actual_avg = avg_data[0]["average_loudness"]
                 assert abs(actual_avg - expected_avg) < 1.0  # Within reasonable range
-                assert avg_data[0]["sample_count"] == len(values)  # All values in buffer for averaging
+                assert avg_data[0]["sample_count"] == len(
+                    values
+                )  # All values in buffer for averaging
 
         finally:
             data_processor.stop_background_processing()
@@ -216,7 +220,9 @@ class TestMQTTToDatabaseIntegration:
 
             # Verify raw data was throttled (only first record stored)
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
-            assert len(raw_data) == 1  # Only first record stored due to 10-second throttling
+            assert (
+                len(raw_data) == 1
+            )  # Only first record stored due to 10-second throttling
 
             # Verify buffer contains all data for averaging
             buffer_status = data_processor.get_buffer_status()
@@ -268,7 +274,9 @@ class TestMQTTToDatabaseIntegration:
             # Verify data for each camera
             for camera_name, _, expected_count in camera_configs:
                 raw_data = storage_manager.get_raw_loudness(camera_name=camera_name)
-                assert len(raw_data) == 1  # Only first record stored due to 10-second throttling
+                assert (
+                    len(raw_data) == 1
+                )  # Only first record stored due to 10-second throttling
 
             # Verify all cameras are available
             available_cameras = storage_manager.get_available_cameras()

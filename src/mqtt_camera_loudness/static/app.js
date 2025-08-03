@@ -114,7 +114,7 @@ async function loadRawData(camera, startTime, endTime) {
   const params = new URLSearchParams({
     start: startTime.toISOString(),
     end: endTime.toISOString(),
-    limit: "100000",
+    limit: "200000",
   });
 
   if (camera) {
@@ -143,7 +143,7 @@ async function loadAveragedData(camera, startTime, endTime) {
   const params = new URLSearchParams({
     start: startTime.toISOString(),
     end: endTime.toISOString(),
-    limit: "100000",
+    limit: "200000",
   });
 
   if (camera) {
@@ -238,7 +238,8 @@ function updateRawChart(data) {
 
     console.log("Processed", points.length, "dBFS points for chart");
 
-    // Sort by timestamp chronologically
+    // Sort by timestamp chronologically (oldest to newest for chart display)
+    // Database returns newest first, but charts need chronological order
     points.sort((a, b) => a.x.getTime() - b.x.getTime());
 
     if (points.length === 0) {
@@ -257,14 +258,18 @@ function updateRawChart(data) {
       );
     }
 
-    // Convert timestamps to strings for display (UTC time to avoid timezone conversion)
+    // Convert timestamps to local timezone for display
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const chartData = sampledPoints.map((point) => ({
-      x:
-        point.x
-          .toISOString()
-          .replace("T", " ")
-          .replace("Z", " UTC")
-          .substring(0, 19) + " UTC",
+      x: point.x.toLocaleString("en-US", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short",
+      }),
       y: point.y,
     }));
 
@@ -290,7 +295,7 @@ function updateRawChart(data) {
           x: {
             title: {
               display: true,
-              text: "Date & Time (UTC)",
+              text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
           },
           y: {
@@ -357,7 +362,8 @@ function updateAveragedChart(data) {
       }
     });
 
-    // Sort by timestamp chronologically
+    // Sort by timestamp chronologically (oldest to newest for chart display)
+    // Database returns newest first, but charts need chronological order
     points.sort((a, b) => a.x.getTime() - b.x.getTime());
 
     if (points.length === 0) {
@@ -378,14 +384,18 @@ function updateAveragedChart(data) {
       );
     }
 
-    // Convert timestamps to strings for display (UTC time to avoid timezone conversion)
+    // Convert timestamps to local timezone for display
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const chartData = sampledPoints.map((point) => ({
-      x:
-        point.x
-          .toISOString()
-          .replace("T", " ")
-          .replace("Z", " UTC")
-          .substring(0, 19) + " UTC",
+      x: point.x.toLocaleString("en-US", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short",
+      }),
       y: point.y,
     }));
 
@@ -411,7 +421,7 @@ function updateAveragedChart(data) {
           x: {
             title: {
               display: true,
-              text: "Date & Time (UTC)",
+              text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
             },
           },
           y: {

@@ -289,7 +289,7 @@ class StorageManager:
                     )
                     params.append(end_time_str)
 
-                query += " ORDER BY timestamp ASC"
+                query += " ORDER BY timestamp DESC"
 
                 if limit:
                     query += " LIMIT ?"

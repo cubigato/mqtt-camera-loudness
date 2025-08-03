@@ -634,9 +634,9 @@ class TestDataProcessor:
         )
         assert len(raw_data) == 3
 
-        # Verify the stored values
+        # Verify the stored values (DESC order due to recent data first optimization)
         stored_values = [record["loudness_value"] for record in raw_data]
-        assert stored_values == [-20.0, -26.0, -30.0]
+        assert stored_values == [-30.0, -26.0, -20.0]
 
         # Verify all data points are still in buffer for averaging
         buffer_data = data_processor.camera_buffers["camera1"]["buffer"]
