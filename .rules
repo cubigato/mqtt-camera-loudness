@@ -6,6 +6,10 @@ You have puppeteer to debug web applications.
 
 For task planning refer to @BACKLOG.md.
 When asked to work on a backlog ticket DONT do anything not mentioned in the ticket!
+After resolving a ticket always run the whole pytest suite and check the web interface with puppeteer.
+The web interface is normally reachable under http://localhost:8081/. If it is not or showing an old version: STOP and ask the user
+to start/restart it.
+
 
 @config.yml contains the configuration for the MQTT server. You can write code that reads this file but should NEVER read it yourself.
   Format is:

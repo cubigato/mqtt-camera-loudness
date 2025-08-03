@@ -1,7 +1,13 @@
 project_name: "MQTT Camera Loudness Monitor"
-auto_commit: false
-default_editor: ""
+statuses: ["To Do", "In Progress", "Done"]
+labels: []
+milestones: []
+date_format: yyyy-mm-dd
+max_column_width: 80
+auto_open_browser: true
+default_port: 6420
 remote_operations: true
-web_ui:
-  port: 6420
-  auto_open: true
+auto_commit: false
+bypass_git_hooks: false
+check_active_branches: true
+active_branch_days: 30
