@@ -29,6 +29,10 @@ class DataProcessor:
             lambda: {"buffer": deque(), "last_average_time": None}
         )
 
+        # Track last storage time for each camera for 10-second throttling
+        # Structure: {camera_name: datetime}
+        self.last_storage_times: Dict[str, datetime] = {}
+
         # Thread safety
         self.lock = threading.RLock()
 
@@ -55,25 +59,51 @@ class DataProcessor:
             current_time = datetime.now(timezone.utc)
 
             with self.lock:
-                # Store raw data immediately
-                self.storage_manager.store_raw_loudness(
-                    camera_name=camera_name,
-                    timestamp=current_time,
-                    loudness_value=loudness_value,
-                    metric_type=metric_type,
-                )
+                # Check if we should store raw data (10-second throttling)
+                should_store = self._should_store_raw_data(camera_name, current_time)
 
-                # Add to buffer for averaging (only process dBFS for now)
+                if should_store:
+                    # Store raw data with 10-second throttling
+                    self.storage_manager.store_raw_loudness(
+                        camera_name=camera_name,
+                        timestamp=current_time,
+                        loudness_value=loudness_value,
+                        metric_type=metric_type,
+                    )
+                    self.last_storage_times[camera_name] = current_time
+
+                # Always add to buffer for averaging (only process dBFS for now)
                 if metric_type.lower() == "dbfs":
                     self._add_to_buffer(camera_name, current_time, loudness_value)
                     self._check_and_process_averages(camera_name, current_time)
 
                 self.logger.debug(
                     f"Processed loudness data: {camera_name} = {loudness_value} {metric_type}"
+                    f" (stored: {should_store})"
                 )
 
         except Exception as e:
             self.logger.error(f"Error processing loudness data: {e}")
+
+    def _should_store_raw_data(self, camera_name: str, current_time: datetime) -> bool:
+        """Check if raw data should be stored based on 10-second throttling.
+
+        Args:
+            camera_name: Name of the camera
+            current_time: Current timestamp
+
+        Returns:
+            True if data should be stored, False otherwise
+        """
+        # Always store the first data point for a camera
+        if camera_name not in self.last_storage_times:
+            return True
+
+        # Check if 10 seconds have passed since last storage
+        last_storage_time = self.last_storage_times[camera_name]
+        time_since_last_storage = (current_time - last_storage_time).total_seconds()
+
+        return time_since_last_storage >= 10.0
 
     def _add_to_buffer(
         self, camera_name: str, timestamp: datetime, loudness_value: float
@@ -134,13 +164,17 @@ class DataProcessor:
             if last_average_time is None:
                 # For the first average, use a full buffer period back from current time
                 period_end_time = current_time
-                period_start_time = current_time - timedelta(seconds=self.buffer_duration_seconds)
+                period_start_time = current_time - timedelta(
+                    seconds=self.buffer_duration_seconds
+                )
             else:
                 # For subsequent averages, use the period since the last average
                 period_start_time = last_average_time
                 period_end_time = current_time
 
-            self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
+            self._calculate_and_store_average(
+                camera_name, period_start_time, period_end_time
+            )
             buffer_data["last_average_time"] = current_time
 
     def _calculate_and_store_average(
@@ -167,7 +201,8 @@ class DataProcessor:
             return
 
         # Filter data points within the averaging period
-        # Use <= for start_time to include data exactly at the start, and < for end_time to exclude the end
+        # Use <= for start_time to include data exactly at the start,
+        # and < for end_time to exclude the end
         period_data = []
         for timestamp, value in buffer:
             # Convert timezone-naive timestamps to UTC for comparison
@@ -177,7 +212,9 @@ class DataProcessor:
                 period_data.append((timestamp, value))
 
         if not period_data:
-            self.logger.debug(f"No data in averaging period [{start_time}, {end_time}) for camera {camera_name}")
+            self.logger.debug(
+                f"No data in averaging period [{start_time}, {end_time}) for camera {camera_name}"
+            )
             return
 
         # Calculate average
@@ -234,8 +271,8 @@ class DataProcessor:
     def background_thread_running(self) -> bool:
         """Check if background processing thread is running."""
         return (
-            self.running 
-            and self.processing_thread is not None 
+            self.running
+            and self.processing_thread is not None
             and self.processing_thread.is_alive()
         )
 
@@ -256,11 +293,15 @@ class DataProcessor:
                         ):
                             # Ensure last_average_time is timezone-aware
                             if last_average_time.tzinfo is None:
-                                last_average_time = last_average_time.replace(tzinfo=timezone.utc)
+                                last_average_time = last_average_time.replace(
+                                    tzinfo=timezone.utc
+                                )
 
                             period_start_time = last_average_time
                             period_end_time = current_time
-                            self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
+                            self._calculate_and_store_average(
+                                camera_name, period_start_time, period_end_time
+                            )
                             buffer_data["last_average_time"] = current_time
 
                 # Sleep for a reasonable interval
@@ -268,7 +309,9 @@ class DataProcessor:
 
             except Exception as e:
                 self.logger.error(f"Error in background processing: {e}")
-                time.sleep(max(60, self.processing_interval * 2))  # Wait longer on error
+                time.sleep(
+                    max(60, self.processing_interval * 2)
+                )  # Wait longer on error
 
     def get_buffer_status(self) -> Dict[str, Dict]:
         """Get current buffer status for all cameras.
@@ -285,6 +328,7 @@ class DataProcessor:
                     "buffer_size": buffer_len,
                     "count": buffer_len,  # Alias for test compatibility
                     "last_average_time": buffer_data["last_average_time"],
+                    "last_storage_time": self.last_storage_times.get(camera_name),
                     "oldest_data": buffer[0][0] if buffer else None,
                     "newest_data": buffer[-1][0] if buffer else None,
                 }
@@ -300,6 +344,9 @@ class DataProcessor:
             if camera_name in self.camera_buffers:
                 self.camera_buffers[camera_name]["buffer"].clear()
                 self.camera_buffers[camera_name]["last_average_time"] = None
+                # Also clear storage throttling timestamp
+                if camera_name in self.last_storage_times:
+                    del self.last_storage_times[camera_name]
                 self.logger.info(f"Cleared buffer for camera {camera_name}")
 
     def clear_all_buffers(self) -> None:
@@ -308,6 +355,8 @@ class DataProcessor:
             for camera_name in self.camera_buffers:
                 self.camera_buffers[camera_name]["buffer"].clear()
                 self.camera_buffers[camera_name]["last_average_time"] = None
+            # Also clear all storage throttling timestamps
+            self.last_storage_times.clear()
             self.logger.info("Cleared all camera buffers")
 
     def force_calculate_averages(self) -> None:
@@ -319,16 +368,22 @@ class DataProcessor:
                     last_average_time = buffer_data["last_average_time"]
                     if last_average_time is None:
                         # For the first average, use a full buffer period back from current time
-                        period_start_time = current_time - timedelta(seconds=self.buffer_duration_seconds)
+                        period_start_time = current_time - timedelta(
+                            seconds=self.buffer_duration_seconds
+                        )
                         period_end_time = current_time
                     else:
                         # Ensure last_average_time is timezone-aware
                         if last_average_time.tzinfo is None:
-                            last_average_time = last_average_time.replace(tzinfo=timezone.utc)
+                            last_average_time = last_average_time.replace(
+                                tzinfo=timezone.utc
+                            )
                         # For subsequent averages, use the period since the last average
                         period_start_time = last_average_time
                         period_end_time = current_time
 
-                    self._calculate_and_store_average(camera_name, period_start_time, period_end_time)
+                    self._calculate_and_store_average(
+                        camera_name, period_start_time, period_end_time
+                    )
                     buffer_data["last_average_time"] = current_time
         self.logger.info("Forced calculation of averages for all cameras")

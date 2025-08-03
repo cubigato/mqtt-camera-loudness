@@ -4,12 +4,10 @@ import json
 import logging
 import threading
 import time
-import warnings
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING, Any, Union
 from urllib.parse import urlparse
 
 import paho.mqtt.client as mqtt
-from typing import Optional, Any, Union
 
 if TYPE_CHECKING:
     from . import data_processor
@@ -62,7 +60,7 @@ class MQTTClient:
     def _setup_client(self) -> None:
         """Setup MQTT client with callbacks."""
         # Check if new API is available, fallback to old API for compatibility
-        if hasattr(mqtt, 'CallbackAPIVersion'):
+        if hasattr(mqtt, "CallbackAPIVersion"):
             # New API (paho-mqtt >= 2.0) - use VERSION2 for modern callbacks
             self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)  # type: ignore
         else:
@@ -76,7 +74,7 @@ class MQTTClient:
                 self.client.username_pw_set(self.username, self.password)
 
             # Set callbacks based on API version
-            if hasattr(mqtt, 'CallbackAPIVersion'):
+            if hasattr(mqtt, "CallbackAPIVersion"):
                 # VERSION2 callbacks
                 self.client.on_connect = self._on_connect_v2  # type: ignore
                 self.client.on_disconnect = self._on_disconnect_v2  # type: ignore
@@ -98,18 +96,20 @@ class MQTTClient:
         self._on_connect_impl(client, userdata, flags, rc, None)
 
     def _on_connect_v2(self, client, userdata, flags, reason_code, properties):
-        """VERSION2 callback wrapper.""" 
+        """VERSION2 callback wrapper."""
         # Convert ReasonCode to int with multiple fallback strategies
         try:
-            if hasattr(reason_code, 'value'):
+            if hasattr(reason_code, "value"):
                 rc = reason_code.value
-            elif hasattr(reason_code, '_value'):
+            elif hasattr(reason_code, "_value"):
                 rc = reason_code._value
             else:
                 rc = int(reason_code)
         except (TypeError, ValueError, AttributeError):
             # Fallback: treat as 0 (success) if conversion fails
-            self.logger.warning(f"Could not convert reason_code {reason_code}, assuming success")
+            self.logger.warning(
+                f"Could not convert reason_code {reason_code}, assuming success"
+            )
             rc = 0
         self._on_connect_impl(client, userdata, flags, rc, properties)
 
@@ -144,15 +144,17 @@ class MQTTClient:
         """VERSION2 callback wrapper."""
         # Convert ReasonCode to int with multiple fallback strategies
         try:
-            if hasattr(reason_code, 'value'):
+            if hasattr(reason_code, "value"):
                 rc = reason_code.value
-            elif hasattr(reason_code, '_value'):
+            elif hasattr(reason_code, "_value"):
                 rc = reason_code._value
             else:
                 rc = int(reason_code)
         except (TypeError, ValueError, AttributeError):
             # Fallback: treat as non-zero (error) for disconnect
-            self.logger.warning(f"Could not convert reason_code {reason_code}, assuming error")
+            self.logger.warning(
+                f"Could not convert reason_code {reason_code}, assuming error"
+            )
             rc = 1
         self._on_disconnect_impl(client, userdata, rc, properties)
 
@@ -188,7 +190,7 @@ class MQTTClient:
                     # Try to parse as JSON first
                     payload_str = msg.payload.decode("utf-8")
                     payload: Union[dict, Any] = json.loads(payload_str)
-                    
+
                     if isinstance(payload, dict) and "value" in payload:
                         value = payload["value"]
                         if isinstance(value, (int, float, str)):
@@ -199,7 +201,7 @@ class MQTTClient:
                         loudness_value = float(payload)
                     else:
                         raise ValueError(f"Unexpected payload format: {type(payload)}")
-                except (json.JSONDecodeError, KeyError, ValueError) as e:
+                except (json.JSONDecodeError, KeyError, ValueError):
                     # Fall back to parsing as plain float
                     try:
                         loudness_value = float(msg.payload.decode("utf-8"))

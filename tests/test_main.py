@@ -68,19 +68,21 @@ app:
 
     def test_load_config_configuration_error(self, app):
         """Test configuration error handling."""
-        with patch.object(app.config, 'load', side_effect=ConfigurationError("Test error")):
+        with patch.object(
+            app.config, "load", side_effect=ConfigurationError("Test error")
+        ):
             with pytest.raises(SystemExit) as exc_info:
                 app.load_config()
             assert exc_info.value.code == 1
 
     def test_load_config_general_error(self, app):
         """Test general error handling during config loading."""
-        with patch.object(app.config, 'load', side_effect=Exception("Test error")):
+        with patch.object(app.config, "load", side_effect=Exception("Test error")):
             with pytest.raises(SystemExit) as exc_info:
                 app.load_config()
             assert exc_info.value.code == 1
 
-    @patch('mqtt_camera_loudness.main.logging.basicConfig')
+    @patch("mqtt_camera_loudness.main.logging.basicConfig")
     def test_setup_logging(self, mock_logging, app):
         """Test logging setup."""
         app.load_config()
@@ -88,13 +90,15 @@ app:
 
         mock_logging.assert_called_once()
         args, kwargs = mock_logging.call_args
-        assert kwargs['level'] == 20  # INFO level
+        assert kwargs["level"] == 20  # INFO level
 
-    @patch('mqtt_camera_loudness.main.storage.StorageManager')
-    @patch('mqtt_camera_loudness.main.data_processor.DataProcessor')
-    @patch('mqtt_camera_loudness.main.mqtt_client.MQTTClient')
-    @patch('mqtt_camera_loudness.main.web_server.WebServer')
-    def test_initialize_components(self, mock_web_class, mock_mqtt_class, mock_dp_class, mock_storage_class, app):
+    @patch("mqtt_camera_loudness.main.storage.StorageManager")
+    @patch("mqtt_camera_loudness.main.data_processor.DataProcessor")
+    @patch("mqtt_camera_loudness.main.mqtt_client.MQTTClient")
+    @patch("mqtt_camera_loudness.main.web_server.WebServer")
+    def test_initialize_components(
+        self, mock_web_class, mock_mqtt_class, mock_dp_class, mock_storage_class, app
+    ):
         """Test component initialization."""
         mock_storage = Mock()
         mock_dp = Mock()
@@ -125,20 +129,21 @@ app:
             broker_url="mqtt://localhost:1883",
             username="testuser",
             password="testpass",
-            data_processor=mock_dp
+            data_processor=mock_dp,
         )
 
         # Check web server
         assert app.web_server_instance == mock_web
-        mock_web_class.assert_called_once_with(
-            storage_manager=mock_storage, port=8080
-        )
+        mock_web_class.assert_called_once_with(storage_manager=mock_storage, port=8080)
 
     def test_initialize_components_error(self, app):
         """Test component initialization with error."""
         app.load_config()
 
-        with patch('mqtt_camera_loudness.main.storage.StorageManager', side_effect=Exception("Storage error")):
+        with patch(
+            "mqtt_camera_loudness.main.storage.StorageManager",
+            side_effect=Exception("Storage error"),
+        ):
             with pytest.raises(SystemExit) as exc_info:
                 app.initialize_components()
             assert exc_info.value.code == 1
@@ -155,7 +160,9 @@ app:
         app.storage_manager = mock_storage
 
         # Mock the main loop to exit immediately
-        with patch('mqtt_camera_loudness.main.time.sleep', side_effect=KeyboardInterrupt()):
+        with patch(
+            "mqtt_camera_loudness.main.time.sleep", side_effect=KeyboardInterrupt()
+        ):
             app.start()
 
         # Verify components were started and stopped
@@ -189,8 +196,8 @@ app:
 class TestMainFunction:
     """Test the main function."""
 
-    @patch('sys.argv', ['mqtt-camera-loudness'])
-    @patch('mqtt_camera_loudness.main.Application')
+    @patch("sys.argv", ["mqtt-camera-loudness"])
+    @patch("mqtt_camera_loudness.main.Application")
     def test_main_function_basic(self, mock_app_class):
         """Test the main function with basic arguments."""
         from mqtt_camera_loudness.main import main
@@ -212,8 +219,8 @@ class TestMainFunction:
         mock_app.initialize_components.assert_called_once()
         mock_app.start.assert_called_once()
 
-    @patch('sys.argv', ['mqtt-camera-loudness', '--config', 'custom.yml'])
-    @patch('mqtt_camera_loudness.main.Application')
+    @patch("sys.argv", ["mqtt-camera-loudness", "--config", "custom.yml"])
+    @patch("mqtt_camera_loudness.main.Application")
     def test_main_with_custom_config(self, mock_app_class):
         """Test main function with custom config."""
         from mqtt_camera_loudness.main import main
@@ -229,10 +236,10 @@ class TestMainFunction:
 
         main()
 
-        mock_app_class.assert_called_once_with('custom.yml')
+        mock_app_class.assert_called_once_with("custom.yml")
 
-    @patch('sys.argv', ['mqtt-camera-loudness', '--web-only'])
-    @patch('mqtt_camera_loudness.main.Application')
+    @patch("sys.argv", ["mqtt-camera-loudness", "--web-only"])
+    @patch("mqtt_camera_loudness.main.Application")
     def test_main_web_only_mode(self, mock_app_class):
         """Test main function in web-only mode."""
         from mqtt_camera_loudness.main import main
@@ -257,9 +264,9 @@ class TestMainFunction:
         # start() should not be called in web-only mode
         mock_app.start.assert_not_called()
 
-    @patch('sys.argv', ['mqtt-camera-loudness'])
-    @patch('mqtt_camera_loudness.main.signal.signal')
-    @patch('mqtt_camera_loudness.main.Application')
+    @patch("sys.argv", ["mqtt-camera-loudness"])
+    @patch("mqtt_camera_loudness.main.signal.signal")
+    @patch("mqtt_camera_loudness.main.Application")
     def test_signal_handlers_setup(self, mock_app_class, mock_signal):
         """Test that signal handlers are set up correctly."""
         from mqtt_camera_loudness.main import main

@@ -72,7 +72,9 @@ class TestMQTTToDatabaseIntegration:
         finally:
             data_processor.stop_background_processing()
 
-    def test_multiple_cameras_data_flow(self, mqtt_client, data_processor, storage_manager):
+    def test_multiple_cameras_data_flow(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test data flow with multiple cameras."""
         data_processor.start_background_processing()
 
@@ -124,25 +126,28 @@ class TestMQTTToDatabaseIntegration:
             data_processor.force_calculate_averages()
             time.sleep(0.2)  # Give some time for processing
 
-            # Verify raw data was stored
+            # Verify raw data was stored (throttled to first value only)
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
-            assert len(raw_data) == len(values)
+            assert len(raw_data) == 1  # Only first value stored due to 10-second throttling
+            assert raw_data[0]["loudness_value"] == values[0]  # Should be first value
 
             # Verify average was calculated and stored
             avg_data = storage_manager.get_loudness_averages(camera_name="camera1")
             assert len(avg_data) >= 1  # At least one average should be calculated
 
             if avg_data:
-                # Check that average is reasonable
+                # Check that average includes all buffered values (not just stored raw data)
                 expected_avg = sum(values) / len(values)
                 actual_avg = avg_data[0]["average_loudness"]
                 assert abs(actual_avg - expected_avg) < 1.0  # Within reasonable range
-                assert avg_data[0]["sample_count"] == len(values)
+                assert avg_data[0]["sample_count"] == len(values)  # All values in buffer for averaging
 
         finally:
             data_processor.stop_background_processing()
 
-    def test_json_payload_integration(self, mqtt_client, data_processor, storage_manager):
+    def test_json_payload_integration(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test integration with JSON payload format."""
         data_processor.start_background_processing()
 
@@ -150,7 +155,9 @@ class TestMQTTToDatabaseIntegration:
             # Simulate JSON payload
             mock_msg = Mock()
             mock_msg.topic = "frigate/camera1/audio/dBFS"
-            mock_msg.payload.decode.return_value = '{"value": -23.5, "timestamp": "2023-01-01T12:00:00Z"}'
+            mock_msg.payload.decode.return_value = (
+                '{"value": -23.5, "timestamp": "2023-01-01T12:00:00Z"}'
+            )
 
             mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
@@ -163,7 +170,9 @@ class TestMQTTToDatabaseIntegration:
         finally:
             data_processor.stop_background_processing()
 
-    def test_error_handling_integration(self, mqtt_client, data_processor, storage_manager):
+    def test_error_handling_integration(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test error handling in the integration flow."""
         data_processor.start_background_processing()
 
@@ -188,7 +197,9 @@ class TestMQTTToDatabaseIntegration:
         finally:
             data_processor.stop_background_processing()
 
-    def test_buffer_overflow_handling(self, mqtt_client, data_processor, storage_manager):
+    def test_buffer_overflow_handling(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test handling of buffer overflow scenarios."""
         data_processor.processing_interval = 0.1  # Fast processing for testing
         data_processor.start_background_processing()
@@ -203,19 +214,23 @@ class TestMQTTToDatabaseIntegration:
 
             time.sleep(0.1)
 
-            # Verify all data was stored
+            # Verify raw data was throttled (only first record stored)
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
-            assert len(raw_data) == 50
+            assert len(raw_data) == 1  # Only first record stored due to 10-second throttling
 
-            # Verify buffer status is reasonable
+            # Verify buffer contains all data for averaging
             buffer_status = data_processor.get_buffer_status()
             assert "camera1" in buffer_status
-            assert buffer_status["camera1"]["count"] <= 50  # Some may have been processed
+            assert (
+                buffer_status["camera1"]["count"] == 50
+            )  # All data should be in buffer for averaging
 
         finally:
             data_processor.stop_background_processing()
 
-    def test_concurrent_camera_processing(self, mqtt_client, data_processor, storage_manager):
+    def test_concurrent_camera_processing(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test concurrent processing of multiple cameras."""
         data_processor.start_background_processing()
 
@@ -239,8 +254,7 @@ class TestMQTTToDatabaseIntegration:
 
             for camera_name, base_value, count in camera_configs:
                 thread = threading.Thread(
-                    target=send_camera_data,
-                    args=(camera_name, base_value, count)
+                    target=send_camera_data, args=(camera_name, base_value, count)
                 )
                 threads.append(thread)
                 thread.start()
@@ -254,7 +268,7 @@ class TestMQTTToDatabaseIntegration:
             # Verify data for each camera
             for camera_name, _, expected_count in camera_configs:
                 raw_data = storage_manager.get_raw_loudness(camera_name=camera_name)
-                assert len(raw_data) == expected_count
+                assert len(raw_data) == 1  # Only first record stored due to 10-second throttling
 
             # Verify all cameras are available
             available_cameras = storage_manager.get_available_cameras()
@@ -286,7 +300,9 @@ class TestMQTTToDatabaseIntegration:
         finally:
             data_processor.stop_background_processing()
 
-    def test_database_reconnection_resilience(self, mqtt_client, data_processor, storage_manager):
+    def test_database_reconnection_resilience(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test system resilience to database connection issues."""
         data_processor.start_background_processing()
 
@@ -307,14 +323,16 @@ class TestMQTTToDatabaseIntegration:
             mqtt_client._on_message_impl(None, None, mock_msg, None)
             time.sleep(0.1)
 
-            # Verify both messages were stored
+            # Verify only first message was stored (second throttled due to 10-second limit)
             raw_data = storage_manager.get_raw_loudness(camera_name="camera1")
-            assert len(raw_data) == 2
+            assert len(raw_data) == 1  # Second message throttled
 
         finally:
             data_processor.stop_background_processing()
 
-    def test_graceful_shutdown_integration(self, mqtt_client, data_processor, storage_manager):
+    def test_graceful_shutdown_integration(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test graceful shutdown of integrated components."""
         data_processor.processing_interval = 0.1  # Fast processing for testing
         data_processor.start_background_processing()
@@ -348,7 +366,9 @@ class TestMQTTToDatabaseIntegration:
             data_processor.stop_background_processing()
             raise
 
-    def test_timestamp_consistency_integration(self, mqtt_client, data_processor, storage_manager):
+    def test_timestamp_consistency_integration(
+        self, mqtt_client, data_processor, storage_manager
+    ):
         """Test timestamp consistency across the integration flow."""
         data_processor.start_background_processing()
 
@@ -370,7 +390,9 @@ class TestMQTTToDatabaseIntegration:
 
             stored_timestamp = raw_data[0]["timestamp"]
             if isinstance(stored_timestamp, str):
-                stored_timestamp = datetime.fromisoformat(stored_timestamp.replace("Z", "+00:00"))
+                stored_timestamp = datetime.fromisoformat(
+                    stored_timestamp.replace("Z", "+00:00")
+                )
 
             assert start_time <= stored_timestamp <= end_time
 

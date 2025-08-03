@@ -337,12 +337,18 @@ class TestDataProcessor:
         cameras = data_processor.storage_manager.get_available_cameras()
         assert len(cameras) == 3
 
-        # Each camera should have 10 data points
+        # With 10-second throttling, each camera should have only 1 raw data point (the first one)
+        # but all data points should be in the buffer for averaging
         for i in range(3):
             camera_data = data_processor.storage_manager.get_raw_loudness(
                 camera_name=f"camera_{i}"
             )
-            assert len(camera_data) == 10
+            # Only first data point should be stored due to throttling
+            assert len(camera_data) == 1
+
+            # All 10 data points should be in buffer for averaging
+            buffer_data = data_processor.camera_buffers[f"camera_{i}"]["buffer"]
+            assert len(buffer_data) == 10
 
     def test_error_handling_in_process_loudness_data(self, data_processor):
         """Test error handling when processing loudness data."""
@@ -437,7 +443,7 @@ class TestDataProcessor:
 
         # Test data points spread over 90 seconds (1.5 minutes)
         test_data = [
-            (base_time, -20.0),                    # 12:00:00
+            (base_time, -20.0),  # 12:00:00
             (base_time + timedelta(seconds=10), -21.0),  # 12:00:10
             (base_time + timedelta(seconds=20), -22.0),  # 12:00:20
             (base_time + timedelta(seconds=30), -23.0),  # 12:00:30
@@ -457,7 +463,9 @@ class TestDataProcessor:
             data_processor.process_loudness_data("camera1", -26.0, "dBFS")
 
         # Verify average was calculated and includes all data points in the time window
-        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
         assert len(averages) >= 1
 
         avg_data = averages[0]
@@ -498,7 +506,9 @@ class TestDataProcessor:
             data_processor.process_loudness_data("camera1", -50.0, "dBFS")
 
         # Verify we have two averages
-        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
         assert len(averages) >= 2
 
         # First average should include the first 3 data points
@@ -507,7 +517,9 @@ class TestDataProcessor:
 
         # Second average should include the period between first and second trigger
         second_avg = averages[1]
-        assert second_avg["sample_count"] >= 4  # Should include the 4 data points + trigger point
+        assert (
+            second_avg["sample_count"] >= 4
+        )  # Should include the 4 data points + trigger point
 
     def test_time_window_boundaries_are_correct(self, data_processor):
         """Test that time window boundaries work correctly (inclusive start, exclusive end)."""
@@ -516,9 +528,15 @@ class TestDataProcessor:
         with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
             # Add data points exactly at boundaries
             boundary_data = [
-                (base_time, -20.0),                           # Start boundary - should be included
-                (base_time + timedelta(seconds=30), -25.0),   # Middle - should be included
-                (base_time + timedelta(seconds=60), -30.0),   # End boundary - should NOT be included
+                (base_time, -20.0),  # Start boundary - should be included
+                (
+                    base_time + timedelta(seconds=30),
+                    -25.0,
+                ),  # Middle - should be included
+                (
+                    base_time + timedelta(seconds=60),
+                    -30.0,
+                ),  # End boundary - should NOT be included
             ]
 
             for timestamp, value in boundary_data:
@@ -530,7 +548,9 @@ class TestDataProcessor:
             data_processor.process_loudness_data("camera1", -35.0, "dBFS")
 
         # Verify average calculation
-        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
         assert len(averages) >= 1
 
         avg_data = averages[0]
@@ -565,7 +585,9 @@ class TestDataProcessor:
             data_processor.force_calculate_averages()
 
         # Verify average was calculated
-        averages = data_processor.storage_manager.get_loudness_averages(camera_name="camera1")
+        averages = data_processor.storage_manager.get_loudness_averages(
+            camera_name="camera1"
+        )
         assert len(averages) >= 1
 
         avg_data = averages[0]
@@ -577,3 +599,86 @@ class TestDataProcessor:
         # Verify the average calculation
         expected_average = (-20.0 + -22.0 + -24.0 + -26.0) / 4
         assert abs(avg_data["average_loudness"] - expected_average) < 0.01
+
+    def test_10_second_throttling_mechanism(self, data_processor):
+        """Test that raw data storage is throttled to 10-second intervals."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # First data point - should always be stored
+            mock_datetime.now.return_value = base_time
+            data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+
+            # Data points within 10 seconds - should not be stored in raw data
+            mock_datetime.now.return_value = base_time + timedelta(seconds=5)
+            data_processor.process_loudness_data("camera1", -22.0, "dBFS")
+
+            mock_datetime.now.return_value = base_time + timedelta(seconds=9)
+            data_processor.process_loudness_data("camera1", -24.0, "dBFS")
+
+            # Data point after 10 seconds - should be stored
+            mock_datetime.now.return_value = base_time + timedelta(seconds=10)
+            data_processor.process_loudness_data("camera1", -26.0, "dBFS")
+
+            # Another data point within 10 seconds of the last stored - should not be stored
+            mock_datetime.now.return_value = base_time + timedelta(seconds=15)
+            data_processor.process_loudness_data("camera1", -28.0, "dBFS")
+
+            # Data point after another 10 seconds - should be stored
+            mock_datetime.now.return_value = base_time + timedelta(seconds=20)
+            data_processor.process_loudness_data("camera1", -30.0, "dBFS")
+
+        # Verify raw data storage - should only have 3 records (at 0s, 10s, 20s)
+        raw_data = data_processor.storage_manager.get_raw_loudness(
+            camera_name="camera1"
+        )
+        assert len(raw_data) == 3
+
+        # Verify the stored values
+        stored_values = [record["loudness_value"] for record in raw_data]
+        assert stored_values == [-20.0, -26.0, -30.0]
+
+        # Verify all data points are still in buffer for averaging
+        buffer_data = data_processor.camera_buffers["camera1"]["buffer"]
+        assert len(buffer_data) == 6  # All data points should be in buffer
+
+        # Verify buffer contains all values
+        buffer_values = [value for _, value in buffer_data]
+        assert buffer_values == [-20.0, -22.0, -24.0, -26.0, -28.0, -30.0]
+
+    def test_throttling_per_camera_independence(self, data_processor):
+        """Test that throttling works independently for each camera."""
+        base_time = datetime(2025, 1, 1, 12, 0, 0)
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as mock_datetime:
+            # Store data for camera1
+            mock_datetime.now.return_value = base_time
+            data_processor.process_loudness_data("camera1", -20.0, "dBFS")
+
+            # Store data for camera2 at the same time
+            mock_datetime.now.return_value = base_time
+            data_processor.process_loudness_data("camera2", -25.0, "dBFS")
+
+            # Add more data within 10 seconds for both cameras
+            mock_datetime.now.return_value = base_time + timedelta(seconds=5)
+            data_processor.process_loudness_data("camera1", -22.0, "dBFS")
+            data_processor.process_loudness_data("camera2", -27.0, "dBFS")
+
+        # Each camera should have only 1 raw data record (throttled)
+        camera1_raw = data_processor.storage_manager.get_raw_loudness(
+            camera_name="camera1"
+        )
+        camera2_raw = data_processor.storage_manager.get_raw_loudness(
+            camera_name="camera2"
+        )
+
+        assert len(camera1_raw) == 1
+        assert len(camera2_raw) == 1
+
+        # Verify correct values were stored
+        assert camera1_raw[0]["loudness_value"] == -20.0
+        assert camera2_raw[0]["loudness_value"] == -25.0
+
+        # Verify both cameras have data in buffers
+        assert len(data_processor.camera_buffers["camera1"]["buffer"]) == 2
+        assert len(data_processor.camera_buffers["camera2"]["buffer"]) == 2
