@@ -1,0 +1,99 @@
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Git
+.git/
+.gitignore
+
+# Test and coverage
+.coverage
+.pytest_cache/
+.tox/
+.coverage.*
+coverage.xml
+*.cover
+.hypothesis/
+
+# Logs
+*.log
+logs/
+
+# Database files (use volumes instead)
+*.db
+*.sqlite
+*.sqlite3
+
+# Configuration files (mount as volume)
+config.yml
+config.yaml
+
+# Documentation
+*.md
+docs/
+
+# Backlog and project management
+backlog/
+BACKLOG.md
+
+# Development tools
+.flake8
+.pre-commit-config.yaml
+pyrightconfig.json
+.rules
+
+# Runtime files
+*.pid
+*.lock
+
+# Temporary files
+tmp/
+temp/
+.tmp/
+
+# Editor files
+.zed/
+.ropeproject/

@@ -23,6 +23,13 @@ The system consists of several components:
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed technical documentation.
 
+## Documentation
+
+- **[API Documentation](API.md)** - Complete REST API reference
+- **[Configuration Guide](CONFIGURATION.md)** - Detailed configuration options
+- **[Logging Documentation](LOGGING.md)** - Logging configuration and troubleshooting
+- **[Architecture Overview](ARCHITECTURE.md)** - Technical system design
+
 ## Installation
 
 ### Prerequisites
@@ -56,6 +63,107 @@ uv sync
 uv pip install -e .
 ```
 
+### Docker Installation (Optional)
+
+For easy deployment, you can use Docker to run the application in a container.
+
+#### Build Docker Image
+
+```bash
+# Clone the repository
+git clone <repository-url>
+cd mqtt-camera-loudness
+
+# Build the Docker image
+docker build -t mqtt-camera-loudness .
+```
+
+#### Run with Docker
+
+```bash
+# Create a config file
+cat > config.yml << EOF
+mqtt:
+  server: mqtt://your-mqtt-broker:1883
+  user: your_mqtt_username
+  password: your_mqtt_password
+
+app:
+  database_path: /data/loudness.db
+  web_port: 8080
+  buffer_duration_minutes: 10
+  data_retention_days: 30
+  log_level: INFO
+EOF
+
+# Run the container
+docker run -d \
+  --name mqtt-camera-loudness \
+  -p 8080:8080 \
+  -v $(pwd)/config.yml:/app/config.yml:ro \
+  -v mqtt-loudness-data:/data \
+  --restart unless-stopped \
+  mqtt-camera-loudness
+```
+
+#### Docker Compose
+
+Create a `docker-compose.yml` file:
+
+```yaml
+version: '3.8'
+
+services:
+  mqtt-camera-loudness:
+    build: .
+    container_name: mqtt-camera-loudness
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      - mqtt-loudness-data:/data
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mqtt-loudness-data:
+```
+
+Run with Docker Compose:
+
+```bash
+docker-compose up -d
+```
+
+#### Docker Image Details
+
+The Docker image is built with:
+- **Base**: Debian 12.8-slim for minimal size and security
+- **Python**: 3.11 (pinned by Debian 12 release)
+- **UV**: Version 0.5.4 (pinned for reproducible builds)
+- **Installation**: Production build (not editable) for optimized deployment
+- **Health Check**: Automatically tests API availability on ports 8080/8081
+- **Security**: Runs as non-root user `mqtt-loudness`
+- **Volumes**: `/data` for persistent database storage
+
+#### Port Configuration
+
+If you use a different port in your `config.yml`, make sure to update the Docker port mapping:
+
+```bash
+# For custom port 9000
+docker run -d \
+  --name mqtt-camera-loudness \
+  -p 9000:9000 \
+  -v $(pwd)/config.yml:/app/config.yml:ro \
+  -v mqtt-loudness-data:/data \
+  mqtt-camera-loudness
+```
+
 ## Configuration
 
 Create a `config.yml` file in your working directory:
@@ -84,6 +192,8 @@ app:
 - `app.buffer_duration_minutes`: Interval for calculating averages (default: 10)
 - `app.data_retention_days`: How long to keep data (default: 30)
 - `app.log_level`: Logging level (DEBUG, INFO, WARNING, ERROR)
+
+See [CONFIGURATION.md](CONFIGURATION.md) for detailed configuration documentation and examples.
 
 ## Usage
 
@@ -164,6 +274,8 @@ GET /api/stats?camera=CAMERA_NAME
 GET /api/status
 ```
 
+For complete API documentation with examples and parameter details, see [API.md](API.md).
+
 ## Frigate Integration
 
 This monitor expects Frigate to publish audio level data to MQTT topics in the following format:
@@ -230,6 +342,8 @@ Data is automatically cleaned up based on the `data_retention_days` setting.
 ### Logging
 
 Logs are written to both console and `mqtt-camera-loudness.log` file. Increase log level to `DEBUG` for more detailed information.
+
+For comprehensive logging documentation, including log formats, rotation, and troubleshooting, see [LOGGING.md](LOGGING.md).
 
 ### Database Issues
 
