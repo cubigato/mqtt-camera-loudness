@@ -1,6 +1,15 @@
 # MQTT Camera Loudness Monitor
 
+> ⚠️ **Beta Software Notice**: This project is currently in beta. While functional, it may contain bugs and the API may change in future versions. Use in production environments at your own risk.
+
 A Python service that monitors loudness levels from Frigate NVR cameras via MQTT, stores the data in a SQLite database, and provides a web dashboard for visualization.
+
+## Screenshots
+
+### Web Dashboard (Dark Mode)
+![Dashboard Overview](screenshot_dark.png)
+
+*Real-time monitoring dashboard with interactive charts, camera selection, and time range filtering showing 24-hour loudness trends*
 
 ## Features
 
@@ -10,6 +19,64 @@ A Python service that monitors loudness levels from Frigate NVR cameras via MQTT
 - **Configurable buffering** and data retention
 - **Multiple camera support** with individual tracking
 - **RESTful API** for data access
+- **Dark mode interface** for comfortable viewing
+- **Docker support** for easy deployment
+
+## Quick Start
+
+### Using Docker (Recommended)
+
+1. Create a configuration file:
+```bash
+cat > config.yml << EOF
+mqtt:
+  server: mqtt://your-mqtt-broker:1883
+  user: your_mqtt_username
+  password: your_mqtt_password
+
+app:
+  database_path: /data/loudness.db
+  web_port: 8080
+  buffer_duration_minutes: 10
+  data_retention_days: 30
+  log_level: INFO
+EOF
+```
+
+2. Run with Docker:
+```bash
+docker run -d \
+  --name mqtt-camera-loudness \
+  -p 8080:8080 \
+  -v $(pwd)/config.yml:/app/config.yml:ro \
+  -v mqtt-loudness-data:/data \
+  --restart unless-stopped \
+  mqtt-camera-loudness
+```
+
+3. Access the dashboard at `http://localhost:8080`
+
+### Native Installation
+
+1. Install [uv](https://docs.astral.sh/uv/) package manager:
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+2. Clone and install:
+```bash
+git clone <repository-url>
+cd mqtt-camera-loudness
+uv sync
+uv pip install -e .
+```
+
+3. Create configuration and run:
+```bash
+cp config.yml.example config.yml
+# Edit config.yml with your MQTT settings
+mqtt-camera-loudness
+```
 
 ## Architecture
 
@@ -30,140 +97,6 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed technical documentation.
 - **[Logging Documentation](LOGGING.md)** - Logging configuration and troubleshooting
 - **[Architecture Overview](ARCHITECTURE.md)** - Technical system design
 
-## Installation
-
-### Prerequisites
-
-- Python 3.8 or higher
-- [uv](https://docs.astral.sh/uv/) package manager (recommended)
-- A running Frigate NVR instance with audio level reporting enabled
-- Access to the MQTT broker used by Frigate
-
-### Install uv (if not already installed)
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-### Install the package
-
-1. Clone the repository:
-```bash
-git clone <repository-url>
-cd mqtt-camera-loudness
-```
-
-2. Install dependencies:
-```bash
-uv sync
-```
-
-3. Install the package:
-```bash
-uv pip install -e .
-```
-
-### Docker Installation (Optional)
-
-For easy deployment, you can use Docker to run the application in a container.
-
-#### Build Docker Image
-
-```bash
-# Clone the repository
-git clone <repository-url>
-cd mqtt-camera-loudness
-
-# Build the Docker image
-docker build -t mqtt-camera-loudness .
-```
-
-#### Run with Docker
-
-```bash
-# Create a config file
-cat > config.yml << EOF
-mqtt:
-  server: mqtt://your-mqtt-broker:1883
-  user: your_mqtt_username
-  password: your_mqtt_password
-
-app:
-  database_path: /data/loudness.db
-  web_port: 8080
-  buffer_duration_minutes: 10
-  data_retention_days: 30
-  log_level: INFO
-EOF
-
-# Run the container
-docker run -d \
-  --name mqtt-camera-loudness \
-  -p 8080:8080 \
-  -v $(pwd)/config.yml:/app/config.yml:ro \
-  -v mqtt-loudness-data:/data \
-  --restart unless-stopped \
-  mqtt-camera-loudness
-```
-
-#### Docker Compose
-
-Create a `docker-compose.yml` file:
-
-```yaml
-version: '3.8'
-
-services:
-  mqtt-camera-loudness:
-    build: .
-    container_name: mqtt-camera-loudness
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./config.yml:/app/config.yml:ro
-      - mqtt-loudness-data:/data
-    restart: unless-stopped
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-volumes:
-  mqtt-loudness-data:
-```
-
-Run with Docker Compose:
-
-```bash
-docker-compose up -d
-```
-
-#### Docker Image Details
-
-The Docker image is built with:
-- **Base**: Debian 12.8-slim for minimal size and security
-- **Python**: 3.11 (pinned by Debian 12 release)
-- **UV**: Version 0.5.4 (pinned for reproducible builds)
-- **Installation**: Production build (not editable) for optimized deployment
-- **Health Check**: Automatically tests API availability on ports 8080/8081
-- **Security**: Runs as non-root user `mqtt-loudness`
-- **Volumes**: `/data` for persistent database storage
-
-#### Port Configuration
-
-If you use a different port in your `config.yml`, make sure to update the Docker port mapping:
-
-```bash
-# For custom port 9000
-docker run -d \
-  --name mqtt-camera-loudness \
-  -p 9000:9000 \
-  -v $(pwd)/config.yml:/app/config.yml:ro \
-  -v mqtt-loudness-data:/data \
-  mqtt-camera-loudness
-```
-
 ## Configuration
 
 Create a `config.yml` file in your working directory:
@@ -182,7 +115,7 @@ app:
   log_level: INFO
 ```
 
-### Configuration Options
+### Key Configuration Options
 
 - `mqtt.server`: MQTT broker URL (format: `mqtt://host:port`)
 - `mqtt.user`: MQTT username (optional)
@@ -225,25 +158,18 @@ Or:
 mqtt-camera-loudness --web-only
 ```
 
-### Using uv
-
-You can also run directly with uv:
-
-```bash
-uv run mqtt-camera-loudness
-uv run mqtt-camera-loudness-web
-```
-
 ## Web Dashboard
 
 Access the dashboard at `http://localhost:8080` (or your configured port).
 
-Features:
+### Features:
 - **Camera selection**: Choose specific cameras or view all
 - **Time range filtering**: 1 hour to 30 days
 - **Real-time updates**: Optional auto-refresh every 30 seconds
 - **Multiple data views**: Raw data and 10-minute averages
 - **Statistics**: Data counts, averages, and time ranges
+- **Dark/Light mode**: Toggle for comfortable viewing
+- **Responsive design**: Works on desktop and mobile devices
 
 ## API Endpoints
 
@@ -283,6 +209,53 @@ This monitor expects Frigate to publish audio level data to MQTT topics in the f
 - `frigate/CAMERA_NAME/audio/dBFS` - Audio level in dBFS
 - `frigate/CAMERA_NAME/audio/rms` - RMS audio level (optional)
 
+Ensure your Frigate configuration includes audio monitoring for the cameras you want to track.
+
+## Docker Deployment
+
+### Docker Compose
+
+Create a `docker-compose.yml` file:
+
+```yaml
+version: '3.8'
+
+services:
+  mqtt-camera-loudness:
+    build: .
+    container_name: mqtt-camera-loudness
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      - mqtt-loudness-data:/data
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mqtt-loudness-data:
+```
+
+Run with Docker Compose:
+
+```bash
+docker-compose up -d
+```
+
+### Docker Image Details
+
+The Docker image is built with:
+- **Base**: Debian 12.8-slim for minimal size and security
+- **Python**: 3.11 (pinned by Debian 12 release)
+- **UV**: Version 0.5.4 (pinned for reproducible builds)
+- **Installation**: Production build (not editable) for optimized deployment
+- **Health Check**: Automatically tests API availability
+- **Security**: Runs as non-root user `mqtt-loudness`
+- **Volumes**: `/data` for persistent database storage
 
 ## Development
 
@@ -361,18 +334,31 @@ rm loudness.db
 # Restart the application to recreate the database
 ```
 
-## License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
 ## Contributing
 
+We welcome contributions! Please follow these steps:
+
 1. Fork the repository
-2. Create a feature branch
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Make your changes
 4. Add tests for new functionality
-5. Run the test suite
-6. Submit a pull request
+5. Run the test suite (`uv run pytest`)
+6. Commit your changes (`git commit -m 'Add amazing feature'`)
+7. Push to the branch (`git push origin feature/amazing-feature`)
+8. Open a Pull Request
+
+### Development Guidelines
+
+- Follow PEP 8 style guidelines
+- Write tests for new features
+- Update documentation for API changes
+- Use meaningful commit messages
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+
+Copyright 2025 cubigato GmbH
 
 ## Support
 
@@ -381,3 +367,18 @@ For issues and questions:
 1. Check the troubleshooting section above
 2. Review existing issues on GitHub
 3. Create a new issue with detailed information about your setup and the problem
+
+### Reporting Bugs
+
+When reporting bugs, please include:
+- Your operating system and version
+- Python version
+- Configuration file (with sensitive data removed)
+- Relevant log entries
+- Steps to reproduce the issue
+
+## Acknowledgments
+
+- Built for integration with [Frigate NVR](https://frigate.video/)
+- Uses [Chart.js](https://www.chartjs.org/) for data visualization
+- Powered by [Flask](https://flask.palletsprojects.com/) web framework
