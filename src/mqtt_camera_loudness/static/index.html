@@ -52,21 +52,21 @@
             </div>
 
             <div class="tabs">
-                <div class="tab active" onclick="showTab('raw')">Raw Data</div>
-                <div class="tab" onclick="showTab('averaged')">
+                <div class="tab active" onclick="showTab('averaged')">
                     10-min Averages
                 </div>
+                <div class="tab" onclick="showTab('raw')">Raw Data</div>
             </div>
 
-            <div id="rawTab" class="tab-content active">
+            <div id="averagedTab" class="tab-content active">
                 <div class="chart-container">
-                    <canvas id="rawChart"></canvas>
+                    <canvas id="averagedChart"></canvas>
                 </div>
             </div>
 
-            <div id="averagedTab" class="tab-content">
+            <div id="rawTab" class="tab-content">
                 <div class="chart-container">
-                    <canvas id="averagedChart"></canvas>
+                    <canvas id="rawChart"></canvas>
                 </div>
             </div>
 
