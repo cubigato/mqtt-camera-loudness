@@ -1,7 +1,6 @@
 project_name: "MQTT Camera Loudness Monitor"
 statuses: ["To Do", "In Progress", "Done"]
 labels: []
-milestones: []
 date_format: yyyy-mm-dd
 max_column_width: 80
 auto_open_browser: true
@@ -11,3 +10,4 @@ auto_commit: false
 bypass_git_hooks: false
 check_active_branches: true
 active_branch_days: 30
+task_prefix: "task"
