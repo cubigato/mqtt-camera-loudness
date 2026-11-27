@@ -418,10 +418,6 @@ mqtt-camera-loudness --validate-config
 
 Note: These test commands are conceptual - the current application doesn't implement them, but they represent good practices for configuration validation.
 
-### Dockerfile Version Pinning
+### Dockerfile Dependencies
 
-The Docker image uses pinned versions for reproducible builds:
-- **Base Image**: `debian:12.8-slim` (specific patch version)
-- **UV Package Manager**: `0.5.4` (pinned version)
-- **Python**: 3.11.x (provided by Debian 12 package system)
-- **Production Installation**: Uses `uv pip install .` instead of editable mode
+The base image `docker.io/library/python:3.13-slim-trixie` tracks Python 3.13 patch releases on Debian 13. The build stage uses uv 0.13.10 and runs `uv sync --locked --no-dev --no-editable` to install the application and the versions recorded in `uv.lock`.

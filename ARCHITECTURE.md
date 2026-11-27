@@ -203,11 +203,12 @@ dependencies = [
 mqtt-camera-loudness = "mqtt_camera_loudness.main:main"
 mqtt-camera-loudness-web = "mqtt_camera_loudness.web_server:main"
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "pytest>=7.0.0",
     "black>=23.0.0",
     "flake8>=6.0.0",
+    "pytest-cov>=5.0.0",
 ]
 ```
 

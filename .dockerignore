@@ -73,6 +73,7 @@ config.yaml
 
 # Documentation
 *.md
+!README.md
 docs/
 
 # Backlog and project management
@@ -88,6 +89,7 @@ pyrightconfig.json
 # Runtime files
 *.pid
 *.lock
+!uv.lock
 
 # Temporary files
 tmp/

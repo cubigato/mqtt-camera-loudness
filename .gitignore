@@ -52,7 +52,6 @@ venv.bak/
 
 # UV specific
 .python-version
-uv.lock
 
 # IDEs and editors
 .vscode/

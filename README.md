@@ -249,13 +249,18 @@ docker-compose up -d
 ### Docker Image Details
 
 The Docker image is built with:
-- **Base**: Debian 12.8-slim for minimal size and security
-- **Python**: 3.11 (pinned by Debian 12 release)
-- **UV**: Version 0.5.4 (pinned for reproducible builds)
-- **Installation**: Production build (not editable) for optimized deployment
+- **Base**: The official Python 3.13 slim image on Debian 13 (Trixie)
+- **Build**: uv 0.13.10 installs the production dependencies from `uv.lock`
+- **Runtime**: The installed application and its virtual environment are copied from the build stage
 - **Health Check**: Automatically tests API availability
 - **Security**: Runs as non-root user `mqtt-loudness`
 - **Volumes**: `/data` for persistent database storage
+
+With Podman, use the Docker image format to keep the image health check:
+
+```bash
+podman build --format docker -t mqtt-camera-loudness .
+```
 
 ## Development
 
