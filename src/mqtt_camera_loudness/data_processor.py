@@ -1,24 +1,34 @@
 """Data processor module for handling loudness data buffering and averaging."""
 
 import logging
+import math
 import threading
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
+from .metrics import LiveMetrics
+
 
 class DataProcessor:
     """Processes loudness data from MQTT and manages averaging intervals."""
 
-    def __init__(self, storage_manager, buffer_duration_minutes: int = 10):
+    def __init__(
+        self,
+        storage_manager,
+        buffer_duration_minutes: int = 10,
+        metrics: Optional[LiveMetrics] = None,
+    ):
         """Initialize data processor.
 
         Args:
-            storage_manager: Storage manager instance for database operations
+            storage_manager: Dashboard history backend
             buffer_duration_minutes: Duration in minutes for averaging intervals
+            metrics: Live scraper readings
         """
         self.logger = logging.getLogger(__name__)
         self.storage_manager = storage_manager
+        self.metrics = metrics
         self.buffer_duration_minutes = buffer_duration_minutes
         self.buffer_duration_seconds = buffer_duration_minutes * 60
 
@@ -56,9 +66,19 @@ class DataProcessor:
         """
         try:
             metric_key = metric_type.lower()
+            if not math.isfinite(loudness_value):
+                self.logger.warning(
+                    "Ignoring non-finite %s reading for %s", metric_type, camera_name
+                )
+                return
 
             with self.lock:
                 current_time = datetime.now(timezone.utc)
+                if self.metrics is not None:
+                    self.metrics.observe(
+                        camera_name, metric_key, loudness_value, current_time
+                    )
+
                 # Check if we should store raw data (10-second throttling)
                 should_store = self._should_store_raw_data(
                     camera_name, metric_key, current_time
@@ -124,16 +144,18 @@ class DataProcessor:
 
         buffer_data = self.camera_buffers[camera_name]
         buffer_data["buffer"].append((timestamp, loudness_value))
+        self._prune_buffer(buffer_data["buffer"], timestamp)
 
+    def _prune_buffer(self, buffer, timestamp: datetime) -> None:
         # Remove old data points (older than buffer duration)
         cutoff_time = timestamp - timedelta(seconds=self.buffer_duration_seconds * 2)
-        while buffer_data["buffer"]:
-            buffer_timestamp = buffer_data["buffer"][0][0]
+        while buffer:
+            buffer_timestamp = buffer[0][0]
             # Ensure buffer timestamp is timezone-aware for comparison
             if buffer_timestamp.tzinfo is None:
                 buffer_timestamp = buffer_timestamp.replace(tzinfo=timezone.utc)
             if buffer_timestamp < cutoff_time:
-                buffer_data["buffer"].popleft()
+                buffer.popleft()
             else:
                 break
 
@@ -279,6 +301,7 @@ class DataProcessor:
                     for camera_name, buffer_data in self.camera_buffers.items():
                         if buffer_data["buffer"]:
                             self._check_and_process_averages(camera_name, current_time)
+                            self._prune_buffer(buffer_data["buffer"], current_time)
             except Exception as e:
                 self.logger.error(f"Error in background processing: {e}")
                 wait_seconds = max(60, self.processing_interval * 2)

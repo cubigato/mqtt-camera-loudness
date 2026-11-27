@@ -7,12 +7,15 @@ import sqlite3
 import sys
 import threading
 import time
-from typing import Optional
+from typing import Optional, Union
 
 from . import config, data_processor, mqtt_client, storage, web_server
+from .memory_storage import MemoryStorage
+from .metrics import LiveMetrics
 
 RETENTION_CLEANUP_INTERVAL_SECONDS = 3600
 RETENTION_CLEANUP_RETRY_SECONDS = 60
+MEMORY_CLEANUP_INTERVAL_SECONDS = 30
 
 
 class Application:
@@ -26,7 +29,9 @@ class Application:
         self._shutdown_requested = False
 
         # Components
-        self.storage_manager: Optional[storage.StorageManager] = None
+        self.storage_manager: Optional[Union[storage.StorageManager, MemoryStorage]] = (
+            None
+        )
         self.data_processor_instance: Optional[data_processor.DataProcessor] = None
         self.mqtt_client_instance: Optional[mqtt_client.MQTTClient] = None
         self.web_server_instance: Optional[web_server.WebServer] = None
@@ -63,15 +68,26 @@ class Application:
     def initialize_components(self) -> None:
         """Initialize all application components."""
         try:
-            # Initialize storage
-            db_path = self.config.get_database_path()
-            self.storage_manager = storage.StorageManager(db_path)
+            if self.config.get_storage_mode() == "memory":
+                self.storage_manager = MemoryStorage(
+                    self.config.get_memory_history_hours()
+                )
+            else:
+                self.storage_manager = storage.StorageManager(
+                    self.config.get_database_path()
+                )
+
+            metrics = LiveMetrics(
+                stale_after_seconds=self.config.get_metrics_stale_after_seconds(),
+                mqtt_connected=self._mqtt_connected,
+            )
 
             # Initialize data processor
             buffer_duration = self.config.get_buffer_duration_minutes()
             self.data_processor_instance = data_processor.DataProcessor(
                 storage_manager=self.storage_manager,
                 buffer_duration_minutes=buffer_duration,
+                metrics=metrics,
             )
 
             # Initialize MQTT client
@@ -85,7 +101,7 @@ class Application:
             # Initialize web server
             web_port = self.config.get_web_port()
             self.web_server_instance = web_server.WebServer(
-                storage_manager=self.storage_manager, port=web_port
+                storage_manager=self.storage_manager, port=web_port, metrics=metrics
             )
 
             self.logger.info("All components initialized successfully")
@@ -93,6 +109,12 @@ class Application:
         except Exception as e:
             self.logger.error(f"Failed to initialize components: {e}")
             sys.exit(1)
+
+    def _mqtt_connected(self) -> bool:
+        return (
+            self.mqtt_client_instance is not None
+            and self.mqtt_client_instance.is_connected()
+        )
 
     def start(self) -> None:
         """Start the application."""
@@ -124,21 +146,23 @@ class Application:
             retention_days = self.config.get_data_retention_days()
             next_cleanup = time.monotonic()
             while self.running and not self._shutdown_requested:
-                if (
-                    retention_days > 0
-                    and self.storage_manager is not None
-                    and time.monotonic() >= next_cleanup
-                ):
-                    cleanup_interval = RETENTION_CLEANUP_INTERVAL_SECONDS
-                    try:
-                        self.storage_manager.cleanup_old_data(retention_days)
-                    except sqlite3.OperationalError:
-                        cleanup_interval = RETENTION_CLEANUP_RETRY_SECONDS
-                        self.logger.warning(
-                            "Retrying SQLite retention cleanup in %d seconds",
-                            cleanup_interval,
+                if time.monotonic() >= next_cleanup:
+                    if isinstance(self.storage_manager, MemoryStorage):
+                        self.storage_manager.prune()
+                        next_cleanup = (
+                            time.monotonic() + MEMORY_CLEANUP_INTERVAL_SECONDS
                         )
-                    next_cleanup = time.monotonic() + cleanup_interval
+                    elif retention_days > 0 and self.storage_manager is not None:
+                        cleanup_interval = RETENTION_CLEANUP_INTERVAL_SECONDS
+                        try:
+                            self.storage_manager.cleanup_old_data(retention_days)
+                        except sqlite3.OperationalError:
+                            cleanup_interval = RETENTION_CLEANUP_RETRY_SECONDS
+                            self.logger.warning(
+                                "Retrying SQLite retention cleanup in %d seconds",
+                                cleanup_interval,
+                            )
+                        next_cleanup = time.monotonic() + cleanup_interval
 
                 time.sleep(1)
 

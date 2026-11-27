@@ -15,10 +15,13 @@ mqtt:
   password: mqtt_password
   
 app:
+  storage_mode: sqlite
   database_path: ./loudness.db
   web_port: 8080
   buffer_duration_minutes: 10
   data_retention_days: 30
+  memory_history_hours: 24
+  metrics_stale_after_seconds: 120
   log_level: INFO
 ```
 
@@ -93,13 +96,59 @@ app:
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `database_path` | string | No | `./loudness.db` | Path to SQLite database file |
+| `storage_mode` | string | No | `sqlite` | Use persistent SQLite history or `memory` for RAM-only history |
+| `database_path` | string | No | `./loudness.db` | Path to SQLite database file in `sqlite` mode |
 | `web_port` | integer | No | `8080` | Port for web dashboard and API |
 | `buffer_duration_minutes` | integer | No | `10` | Interval for calculating averages |
-| `data_retention_days` | integer | No | `30` | Days to keep data before cleanup |
+| `data_retention_days` | integer | No | `30` | Days of SQLite history before cleanup |
+| `memory_history_hours` | integer | No | `24` | Hours of RAM history, from 1 through 720 |
+| `metrics_stale_after_seconds` | integer | No | `120` | Maximum age of an MQTT reading on `/metrics` |
 | `log_level` | string | No | `INFO` | Logging verbosity level |
 
 ## Detailed Parameter Documentation
+
+### RAM-only dashboard history
+
+Set these options in the existing `app` section to keep the dashboard history in RAM.
+
+```yaml
+app:
+  storage_mode: memory
+  memory_history_hours: 24
+```
+
+RAM mode starts with empty history on each restart. It leaves any existing SQLite
+database untouched and expires old raw and averaged records even when MQTT is idle.
+`database_path` and `data_retention_days` apply to SQLite mode. Run the MQTT
+monitor and dashboard together in RAM mode so both share the same process.
+The dashboard offers the configured history window, and VictoriaMetrics can
+retain scrapes for longer independently.
+
+The table shows a synthetic measurement on Linux with CPython 3.13, ten cameras,
+both dBFS and RMS stored every ten seconds, and one dBFS average per camera every
+ten minutes. Process RSS growth was measured from an empty history after filling
+the window and pruning expired samples.
+
+| History | Raw readings | Packed history arrays | Process RSS growth |
+|---------|--------------|-----------------------|--------------------|
+| 6 hours | 43,200 | 1.1 MiB | 1.5 MiB |
+| 24 hours | 172,800 | 4.2 MiB | 5.4 MiB |
+| 7 days | 1,209,600 | 29.2 MiB | 36.8 MiB |
+| 30 days | 5,184,000 | 125.1 MiB | 139.6 MiB |
+
+These measurements cover stored history. The pending-average buffer also uses
+RAM based on the MQTT publish rate. In the 24-hour test, an all-camera raw
+request streamed 14.7 MiB of JSON and raised peak RSS by about 18 MiB.
+The dashboard loads only the selected chart and defaults to averaged data.
+Select one camera for detailed raw views across longer windows. The dashboard
+raw request returns at most 200,000 of the most recent matching readings.
+
+### Metrics freshness
+
+The exporter takes the latest MQTT reading per camera and metric. After
+`metrics_stale_after_seconds` without an update, that reading and its receive
+timestamp disappear from subsequent scrapes. Set the threshold higher than
+the expected gap between MQTT publications. See [scraper setup](API.md#metrics).
 
 ### database_path
 

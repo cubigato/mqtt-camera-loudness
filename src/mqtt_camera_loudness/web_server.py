@@ -4,10 +4,16 @@ import logging
 import signal
 import threading
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Optional, Tuple
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
+from werkzeug.http import parse_options_header
+
+from .memory_storage import MemoryStorage
+from .metrics import LiveMetrics
+from .storage import StorageManager
 
 
 def _parse_timestamp_parameter(name: str) -> Optional[datetime]:
@@ -31,7 +37,9 @@ def _parse_loudness_query() -> Tuple[Optional[datetime], Optional[datetime], int
     start_time = _parse_timestamp_parameter("start")
     end_time = _parse_timestamp_parameter("end")
     if start_time is not None and end_time is not None:
-        if start_time.replace(tzinfo=timezone.utc) > end_time.replace(tzinfo=timezone.utc):
+        if start_time.replace(tzinfo=timezone.utc) > end_time.replace(
+            tzinfo=timezone.utc
+        ):
             raise ValueError("start must be at or before end")
 
     try:
@@ -47,15 +55,19 @@ def _parse_loudness_query() -> Tuple[Optional[datetime], Optional[datetime], int
 class WebServer:
     """Flask web server for the loudness monitoring dashboard."""
 
-    def __init__(self, storage_manager, port: int = 8080):
+    def __init__(
+        self, storage_manager, port: int = 8080, metrics: Optional[LiveMetrics] = None
+    ):
         """Initialize web server.
 
         Args:
-            storage_manager: Storage manager instance for database operations
+            storage_manager: Dashboard history backend
             port: Port to run the web server on
+            metrics: Live scraper readings
         """
         self.logger = logging.getLogger(__name__)
         self.storage_manager = storage_manager
+        self.metrics = metrics if metrics is not None else LiveMetrics()
         self.port = port
         self.app = Flask(__name__)
         self.running = False
@@ -107,6 +119,30 @@ class WebServer:
             static_dir = Path(__file__).parent / "static"
             return send_from_directory(static_dir, filename)
 
+        @self.app.route("/metrics")
+        def metrics():
+            use_openmetrics = False
+            for accepted, quality in request.accept_mimetypes:
+                if not quality:
+                    continue
+                mime_type, params = parse_options_header(accepted)
+                if (
+                    mime_type == "application/openmetrics-text"
+                    and params.get("version", "1.0.0") == "1.0.0"
+                ):
+                    use_openmetrics = True
+                    break
+                if (
+                    mime_type == "text/plain"
+                    and params.get("version", "0.0.4") == "0.0.4"
+                ):
+                    break
+            body, content_type = self.metrics.render(use_openmetrics)
+            response = Response(body, content_type=content_type)
+            response.vary.add("Accept")
+            response.cache_control.no_store = True
+            return response
+
         @self.app.route("/api/cameras")
         def api_cameras():
             """Get list of available cameras."""
@@ -123,14 +159,24 @@ class WebServer:
             try:
                 start_time, end_time, limit = _parse_loudness_query()
                 metric_type = request.args.get("metric_type")
-                if metric_type is not None and metric_type.lower() not in {"dbfs", "rms"}:
+                if metric_type is not None and metric_type.lower() not in {
+                    "dbfs",
+                    "rms",
+                }:
                     raise ValueError("metric_type must be dBFS or rms")
             except ValueError as error:
                 return jsonify({"success": False, "error": str(error)}), 400
 
             try:
+                camera_name = request.args.get("camera")
+                if isinstance(self.storage_manager, MemoryStorage):
+                    count, records = self.storage_manager.iter_raw_loudness(
+                        camera_name, start_time, end_time, limit, metric_type
+                    )
+                    return self._stream_raw_loudness(count, records)
+
                 data = self.storage_manager.get_raw_loudness(
-                    camera_name=request.args.get("camera"),
+                    camera_name=camera_name,
                     start_time=start_time,
                     end_time=end_time,
                     limit=limit,
@@ -247,6 +293,15 @@ class WebServer:
         def api_status():
             """Get server status."""
             try:
+                if isinstance(self.storage_manager, MemoryStorage):
+                    return jsonify(
+                        {
+                            "success": True,
+                            "status": "running",
+                            "database": None,
+                            "storage": self.storage_manager.get_storage_info(),
+                        }
+                    )
                 db_info = self.storage_manager.get_database_info()
                 return jsonify(
                     {"success": True, "status": "running", "database": db_info}
@@ -254,6 +309,23 @@ class WebServer:
             except Exception as e:
                 self.logger.error(f"Error getting status: {e}")
                 return jsonify({"success": False, "error": str(e)}), 500
+
+    def _stream_raw_loudness(self, count, records) -> Response:
+        def chunks():
+            yield f'{{"success":true,"count":{count},"data":['
+            separator = ""
+            while True:
+                batch = ",".join(
+                    self.app.json.dumps(record, separators=(",", ":"))
+                    for record in islice(records, 256)
+                )
+                if not batch:
+                    break
+                yield separator + batch
+                separator = ","
+            yield "]}"
+
+        return Response(chunks(), mimetype="application/json")
 
     def start(self) -> None:
         """Start the web server."""
@@ -288,13 +360,6 @@ class WebServer:
 def main() -> None:
     """Main entry point for running web server only."""
     import argparse
-    import sys
-    from pathlib import Path
-
-    # Add parent directory to path to import storage module
-    sys.path.insert(0, str(Path(__file__).parent))
-
-    from storage import StorageManager
 
     parser = argparse.ArgumentParser(
         description="MQTT Camera Loudness Monitor - Web Server Only"

@@ -57,7 +57,7 @@ curl http://localhost:8080/api/cameras
 
 ### GET /api/loudness/raw
 
-Get raw loudness measurements from the database.
+Get raw loudness measurements from local history.
 
 **Parameters:**
 
@@ -109,7 +109,8 @@ curl "http://localhost:8080/api/loudness/raw?camera=backyard&start=2024-01-15T10
 
 ### GET /api/loudness/averaged
 
-Get 10-minute averaged loudness data from the database.
+Get averaged loudness data from local history. The default averaging interval is
+10 minutes.
 
 **Parameters:**
 
@@ -195,7 +196,7 @@ curl "http://localhost:8080/api/stats?camera=backyard"
 
 ### GET /api/status
 
-Get the current status of the monitoring system and database information.
+Get the current status of the monitoring system and its history backend.
 
 **Parameters:** None
 
@@ -205,9 +206,11 @@ Get the current status of the monitoring system and database information.
   "success": true,
   "status": "running",
   "database": {
-    "path": "./loudness.db",
-    "size_bytes": 2048576,
-    "tables": {
+    "database_path": "./loudness.db",
+    "database_exists": true,
+    "database_size_bytes": 2048576,
+    "tables": ["loudness_raw", "loudness_averages"],
+    "table_counts": {
       "loudness_raw": 15420,
       "loudness_averages": 1285
     }
@@ -215,10 +218,71 @@ Get the current status of the monitoring system and database information.
 }
 ```
 
+In RAM mode the response contains `"database": null` and a `storage` object
+with `mode: memory`, `history_hours`, `raw_count`, and `averaged_count`.
+
 **Example:**
 ```bash
 curl http://localhost:8080/api/status
 ```
+
+## Metrics
+
+`GET /metrics` is served on the dashboard port in either storage mode. It
+defaults to Prometheus text 0.0.4 and supports OpenMetrics 1.0 when requested
+through the HTTP `Accept` header.
+
+| Gauge | Labels | Value |
+|-------|--------|-------|
+| `mqtt_camera_loudness_dbfs` | `camera` | Latest dBFS reading |
+| `mqtt_camera_loudness_rms` | `camera` | Latest RMS reading in the units reported by Frigate |
+| `mqtt_camera_loudness_last_received_timestamp_seconds` | `camera`, `metric` | Unix time when the monitor received that reading, with `metric` set to `dbfs` or `rms` |
+| `mqtt_camera_loudness_mqtt_connected` | None | 1 when the monitor is connected to its MQTT broker, 0 otherwise |
+
+The gauges use the latest MQTT reading at scrape time. The scraper assigns the
+sample timestamp, and quick changes between scrapes can be missed. Historical
+SQLite and RAM samples are available through the dashboard API. Live
+camera series appear when the monitor receives their first readings and expire
+after 120 seconds without an update by default. The standalone dashboard process
+has no MQTT client and exposes an empty set of samples.
+
+### VictoriaMetrics or vmagent
+
+Pass this Prometheus scrape configuration to single-node VictoriaMetrics or
+vmagent using `-promscrape.config`. Use the host and port the collector can reach.
+
+```yaml
+scrape_configs:
+  - job_name: mqtt-camera-loudness
+    scrape_interval: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["mqtt-camera-loudness:8080"]
+```
+
+See the [VictoriaMetrics scraping documentation](https://docs.victoriametrics.com/victoriametrics/vmagent/#how-to-collect-metrics-in-prometheus-format) for forwarding from vmagent.
+
+### Grafana Alloy
+
+Use `prometheus.scrape` to collect the endpoint and `prometheus.remote_write`
+to send the samples to single-node VictoriaMetrics.
+
+```alloy
+prometheus.scrape "camera_loudness" {
+  targets         = [{"__address__" = "mqtt-camera-loudness:8080"}]
+  metrics_path    = "/metrics"
+  scrape_interval = "10s"
+  forward_to      = [prometheus.remote_write.victoriametrics.receiver]
+}
+
+prometheus.remote_write "victoriametrics" {
+  endpoint {
+    url = "http://victoriametrics:8428/api/v1/write"
+  }
+}
+```
+
+See the [Alloy scrape documentation](https://grafana.com/docs/alloy/latest/reference/components/prometheus/prometheus.scrape/) for scrape options.
 
 ## Date/Time Format
 

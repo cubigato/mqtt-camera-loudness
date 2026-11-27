@@ -2,7 +2,8 @@
 
 > ⚠️ **Beta Software Notice**: This project is currently in beta. While functional, it may contain bugs and the API may change in future versions. Use in production environments at your own risk.
 
-A Python service that monitors loudness levels from Frigate NVR cameras via MQTT, stores the data in a SQLite database, and provides a web dashboard for visualization.
+A Python service that monitors loudness levels from Frigate NVR cameras via MQTT
+and provides a web dashboard and a Prometheus-compatible metrics endpoint.
 
 ## Screenshots
 
@@ -14,7 +15,8 @@ A Python service that monitors loudness levels from Frigate NVR cameras via MQTT
 ## Features
 
 - **Real-time MQTT monitoring** of Frigate camera audio levels
-- **SQLite database storage** for both raw data and 10-minute averages
+- **SQLite or RAM-only history** for both raw data and 10-minute averages
+- **Prometheus and OpenMetrics** scraping with VictoriaMetrics or Grafana Alloy
 - **Web dashboard** with interactive charts and statistics
 - **Configurable buffering** and data retention
 - **Multiple camera support** with individual tracking
@@ -121,9 +123,15 @@ app:
 - `mqtt.user`: MQTT username (optional)
 - `mqtt.password`: MQTT password (optional)
 - `app.database_path`: Path to SQLite database file
+- `app.storage_mode`: Use `sqlite` for persistent history or `memory` for RAM-only history
+- `app.memory_history_hours`: RAM history window (default: 24)
 - `app.web_port`: Port for the web dashboard
 - `app.buffer_duration_minutes`: Interval for calculating averages (default: 10)
 - `app.data_retention_days`: How long to keep data (default: 30)
+
+See [collector configuration](API.md#metrics) for the `/metrics` endpoint
+and [RAM history sizing](CONFIGURATION.md#ram-only-dashboard-history) for
+examples with ten cameras.
 - `app.log_level`: Logging level (DEBUG, INFO, WARNING, ERROR)
 
 See [CONFIGURATION.md](CONFIGURATION.md) for detailed configuration documentation and examples.

@@ -104,6 +104,19 @@ class Config:
         if db_path is not None and not isinstance(db_path, str):
             raise ConfigurationError("database_path must be a string")
 
+        if self.get_storage_mode() not in ("sqlite", "memory"):
+            raise ConfigurationError("storage_mode must be sqlite or memory")
+
+        history_hours = self.get_memory_history_hours()
+        if type(history_hours) is not int or not 1 <= history_hours <= 720:
+            raise ConfigurationError("memory_history_hours must be between 1 and 720")
+
+        stale_seconds = self.get_metrics_stale_after_seconds()
+        if type(stale_seconds) is not int or stale_seconds < 1:
+            raise ConfigurationError(
+                "metrics_stale_after_seconds must be a positive integer"
+            )
+
         # Validate web_port
         web_port = app_config.get("web_port")
         if web_port is not None:
@@ -163,6 +176,18 @@ class Config:
     def get_database_path(self) -> str:
         """Get database file path."""
         return self.app.get("database_path", "./loudness.db")
+
+    def get_storage_mode(self) -> str:
+        """Get the history storage backend."""
+        return self.app.get("storage_mode", "sqlite")
+
+    def get_memory_history_hours(self) -> int:
+        """Get the amount of history to keep in RAM."""
+        return self.app.get("memory_history_hours", 24)
+
+    def get_metrics_stale_after_seconds(self) -> int:
+        """Get the maximum age of exported camera readings."""
+        return self.app.get("metrics_stale_after_seconds", 120)
 
     def get_web_port(self) -> int:
         """Get web server port."""

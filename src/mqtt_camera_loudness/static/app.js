@@ -3,9 +3,10 @@ let averagedChart = null;
 let autoRefreshInterval = null;
 let isAutoRefresh = false;
 let currentTheme = "auto";
+const timeRanges = { "1h": 1, "6h": 6, "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
 
 // Initialize dashboard
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
   // Test if Chart.js is loaded
   if (typeof Chart === "undefined") {
     console.error("Chart.js is not loaded!");
@@ -17,7 +18,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // Initialize theme
   initializeTheme();
 
-  loadCameras();
+  await loadHistoryRange();
   refreshData();
 
   // Add event listeners for automatic updates
@@ -27,18 +28,48 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("timeRange").addEventListener("change", refreshData);
 });
 
-function showTab(tabName) {
+function showTab(tabName, tab) {
   // Update tab buttons
   document
     .querySelectorAll(".tab")
     .forEach((tab) => tab.classList.remove("active"));
-  event.target.classList.add("active");
+  tab.classList.add("active");
 
   // Update tab content
   document
     .querySelectorAll(".tab-content")
     .forEach((content) => content.classList.remove("active"));
   document.getElementById(tabName + "Tab").classList.add("active");
+  refreshData();
+}
+
+async function loadHistoryRange() {
+  try {
+    const response = await fetch("/api/status");
+    const data = await response.json();
+    if (data.storage?.mode !== "memory") {
+      return;
+    }
+
+    const select = document.getElementById("timeRange");
+    const hours = data.storage.history_hours;
+    for (const option of Array.from(select.options)) {
+      if (timeRanges[option.value] > hours) {
+        option.remove();
+      }
+    }
+    let fullRange = Array.from(select.options).find(
+      (option) => timeRanges[option.value] === hours,
+    );
+    if (!fullRange) {
+      timeRanges.retained = hours;
+      fullRange = new Option(`Last ${hours} Hours`, "retained");
+      select.add(fullRange);
+    }
+    fullRange.textContent += " (RAM history)";
+  } catch (error) {
+    console.error("Error loading history range:", error);
+  }
 }
 
 async function loadCameras() {
@@ -48,6 +79,7 @@ async function loadCameras() {
 
     if (data.success) {
       const select = document.getElementById("cameraSelect");
+      const selectedCamera = select.value;
       select.innerHTML = '<option value="">All cameras</option>';
 
       data.cameras.forEach((camera) => {
@@ -56,6 +88,9 @@ async function loadCameras() {
         option.textContent = camera;
         select.appendChild(option);
       });
+      if (data.cameras.includes(selectedCamera)) {
+        select.value = selectedCamera;
+      }
     }
   } catch (error) {
     console.error("Error loading cameras:", error);
@@ -63,27 +98,19 @@ async function loadCameras() {
 }
 
 async function refreshData() {
-  const camera = document.getElementById("cameraSelect").value;
-  const timeRange = document.getElementById("timeRange").value;
-
   showLoading(true);
   hideError();
 
   try {
+    await loadCameras();
+    const camera = document.getElementById("cameraSelect").value;
+    const timeRange = document.getElementById("timeRange").value;
     console.log(
       "Refreshing data for camera:",
       camera,
       "time range:",
       timeRange,
     );
-
-    const timeRanges = {
-      "1h": 1,
-      "6h": 6,
-      "24h": 24,
-      "7d": 24 * 7,
-      "30d": 24 * 30,
-    };
 
     const hours = timeRanges[timeRange];
     // Use current UTC time for end time (database now stores UTC timestamps)
@@ -101,11 +128,10 @@ async function refreshData() {
     );
 
     // Load data
-    await Promise.all([
-      loadRawData(camera, startTimeUTC, endTimeUTC),
-      loadAveragedData(camera, startTimeUTC, endTimeUTC),
-      loadStats(camera),
-    ]);
+    const loadChart = document.getElementById("rawTab").classList.contains("active")
+      ? loadRawData
+      : loadAveragedData;
+    await Promise.all([loadChart(camera, startTimeUTC, endTimeUTC), loadStats(camera)]);
   } catch (error) {
     console.error("Error in refreshData:", error);
     showError("Error loading data: " + error.message);
@@ -130,8 +156,6 @@ async function loadRawData(camera, startTime, endTime) {
 
   const response = await fetch(`/api/loudness/raw?${params}`);
   const data = await response.json();
-
-  console.log("Raw data API response:", data);
 
   if (data.success) {
     console.log("Raw data count:", data.data.length);
@@ -162,8 +186,6 @@ async function loadAveragedData(camera, startTime, endTime) {
 
   const response = await fetch(`/api/loudness/averaged?${params}`);
   const data = await response.json();
-
-  console.log("Averaged data API response:", data);
 
   if (data.success) {
     console.log("Averaged data count:", data.data.length);

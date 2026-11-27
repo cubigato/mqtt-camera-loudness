@@ -5,7 +5,7 @@ import tempfile
 import signal
 import sqlite3
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from mqtt_camera_loudness.main import (
     Application,
@@ -125,7 +125,7 @@ app:
         # Check data processor
         assert app.data_processor_instance == mock_dp
         mock_dp_class.assert_called_once_with(
-            storage_manager=mock_storage, buffer_duration_minutes=10
+            storage_manager=mock_storage, buffer_duration_minutes=10, metrics=ANY
         )
 
         # Check MQTT client
@@ -139,7 +139,11 @@ app:
 
         # Check web server
         assert app.web_server_instance == mock_web
-        mock_web_class.assert_called_once_with(storage_manager=mock_storage, port=8080)
+        mock_web_class.assert_called_once_with(
+            storage_manager=mock_storage,
+            port=8080,
+            metrics=mock_dp_class.call_args.kwargs["metrics"],
+        )
 
     def test_initialize_components_error(self, app):
         """Test component initialization with error."""

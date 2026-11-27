@@ -2,7 +2,9 @@
 
 ## Overview
 
-This Python service monitors loudness levels from Frigate NVR cameras via MQTT, stores the data in a SQLite database, and provides a web dashboard for visualization.
+This Python service monitors loudness levels from Frigate NVR cameras via MQTT.
+It exposes live metrics to external scrapers and keeps local history for a web
+dashboard using SQLite or RAM.
 
 ## System Components
 
@@ -21,6 +23,7 @@ This Python service monitors loudness levels from Frigate NVR cameras via MQTT, 
 - Maintains in-memory buffer for 10-minute interval calculations
 - Calculates rolling averages every 10 minutes
 - Forwards data to storage module
+- Updates the latest sample used by the exporter for each MQTT reading
 
 **In-Memory Structure:**
 ```python
@@ -32,14 +35,18 @@ This Python service monitors loudness levels from Frigate NVR cameras via MQTT, 
 }
 ```
 
-### 3. Storage Module (`storage.py`)
-- SQLite database interface
-- Handles database initialization and migrations
-- Stores:
-  - Raw loudness readings
-  - 10-minute averaged values
+### 3. Dashboard History
 
-**Database Schema:**
+Both backends store throttled raw readings and completed dBFS averages. They
+support the same camera, time-range, and statistics queries.
+
+- `storage.py` uses SQLite by default and handles initialization, migrations,
+  and scheduled retention.
+- `memory_storage.py` stores each camera and metric in sorted packed arrays.
+  Reads exclude expired entries, and periodic cleanup releases old records
+  in the absence of MQTT traffic.
+
+**SQLite Schema:**
 ```sql
 -- Raw loudness data
 CREATE TABLE loudness_raw (
@@ -65,16 +72,18 @@ CREATE TABLE loudness_averages (
 - Minimal Flask server
 - Serves static HTML/JS/CSS
 - Provides REST API endpoints for data retrieval
+- Serves the live metrics registry on `/metrics`
 - No heavy frontend framework dependencies
 
 **API Endpoints:**
 - `GET /api/cameras` - List available cameras
 - `GET /api/loudness/raw?camera=X&start=Y&end=Z` - Raw data
 - `GET /api/loudness/averaged?camera=X&start=Y&end=Z` - Averaged data
+- `GET /metrics` - Prometheus text 0.0.4 or OpenMetrics 1.0
 
 ### 5. Frontend (`static/`)
 - Separate HTML, CSS, and JavaScript files for maintainability
-- Uses Chart.js (CDN) for interactive graphs
+- Uses bundled Chart.js for interactive graphs
 - Camera selector dropdown
 - Time range selector
 - Real-time update capability via periodic polling
@@ -97,6 +106,8 @@ mqtt-camera-loudness/
 │       ├── mqtt_client.py      # MQTT client module
 │       ├── data_processor.py   # Data processing logic
 │       ├── storage.py          # Database interface
+│       ├── memory_storage.py   # RAM-only dashboard history
+│       ├── metrics.py          # Live metrics registry
 │       ├── web_server.py       # Web dashboard server
 │       └── static/             # Frontend assets (separate files)
 │           ├── index.html      # Main dashboard HTML
@@ -117,9 +128,9 @@ mqtt-camera-loudness/
 ## Data Flow
 
 ```
-Frigate MQTT → MQTT Client → Data Processor → Storage
-                                ↓
-                        Web Dashboard ← API ← Storage
+Frigate MQTT → MQTT Client → Data Processor → SQLite or RAM → Dashboard API
+                                    ↓
+                            Live metrics → /metrics → VictoriaMetrics or Alloy
 ```
 
 ## Configuration
@@ -132,10 +143,13 @@ mqtt:
   password: password
 
 app:
+  storage_mode: sqlite
   database_path: ./loudness.db
   web_port: 8080
   buffer_duration_minutes: 10
   data_retention_days: 30
+  memory_history_hours: 24
+  metrics_stale_after_seconds: 120
 ```
 
 ## Main Application (`src/mqtt_camera_loudness/main.py`)
@@ -197,6 +211,7 @@ dependencies = [
     "paho-mqtt>=1.6.0",
     "pyyaml>=6.0",
     "flask>=2.3.0",
+    "prometheus-client>=0.21.1",
 ]
 
 [project.scripts]
@@ -217,9 +232,10 @@ dev = [
 - `sqlite3` - Built-in database (no external dependency)
 - `pyyaml` - Configuration parsing
 - `flask` - Lightweight web framework
+- `prometheus-client` - Metric families and scrape format encoding
 
 **Frontend:**
-- Chart.js (CDN) - Graphing library
+- Chart.js (bundled) - Graphing library
 - No build tools or npm required
 
 **Development Setup:**
@@ -230,7 +246,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Create project and install dependencies
 uv init mqtt-camera-loudness
 cd mqtt-camera-loudness
-uv add paho-mqtt pyyaml flask
+uv add paho-mqtt pyyaml flask prometheus-client
 uv add --dev pytest black flake8
 
 # Run application
