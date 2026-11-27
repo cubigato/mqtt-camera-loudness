@@ -4,7 +4,7 @@ import pytest
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -113,6 +113,11 @@ class TestDataProcessor:
         assert len(buffer_data["buffer"]) == 1
         assert buffer_data["buffer"][0][1] == -25.0
 
+        averages = data_processor.storage_manager.get_loudness_averages("camera1")
+        assert len(averages) == 1
+        assert averages[0]["average_loudness"] == -20.0
+        assert averages[0]["sample_count"] == 1
+
     def test_handles_multiple_cameras_simultaneously(self, data_processor):
         """Test that multiple cameras can be handled simultaneously."""
         # Process data for multiple cameras
@@ -205,11 +210,37 @@ class TestDataProcessor:
         data_processor.stop_background_processing()
         assert data_processor.running is False
 
-        # Thread should stop within reasonable time (daemon threads may take longer)
-        time.sleep(0.5)
-        # Note: daemon threads may not always stop immediately, so we just check
-        # that stop was called
-        # The important thing is that running is False
+        assert not data_processor.processing_thread.is_alive()
+
+    def test_background_processing_averages_an_idle_camera(self, data_processor):
+        first_sample = datetime(2025, 1, 1, 12, tzinfo=timezone.utc)
+        storage = data_processor.storage_manager
+        store_average = storage.store_loudness_average
+        average_saved = threading.Event()
+
+        def record_average(*args, **kwargs):
+            store_average(*args, **kwargs)
+            average_saved.set()
+
+        with patch("mqtt_camera_loudness.data_processor.datetime") as clock:
+            clock.now.return_value = first_sample
+            data_processor.process_loudness_data("camera1", -25)
+
+            clock.now.return_value = first_sample + timedelta(minutes=3)
+            with patch.object(
+                storage, "store_loudness_average", side_effect=record_average
+            ):
+                data_processor.start_background_processing()
+                try:
+                    assert average_saved.wait(timeout=2)
+                finally:
+                    data_processor.stop_background_processing()
+
+        averages = storage.get_loudness_averages("camera1")
+        assert len(averages) == 1
+        midpoint = first_sample + timedelta(seconds=30)
+        assert averages[0]["timestamp"] == midpoint.isoformat()
+        assert averages[0]["average_loudness"] == -25
 
     def test_start_background_processing_already_running(self, data_processor):
         """Test starting background processing when already running."""
@@ -682,3 +713,19 @@ class TestDataProcessor:
         # Verify both cameras have data in buffers
         assert len(data_processor.camera_buffers["camera1"]["buffer"]) == 2
         assert len(data_processor.camera_buffers["camera2"]["buffer"]) == 2
+
+    def test_throttling_per_metric(self, data_processor):
+        base_time = datetime(2025, 1, 1, 12, tzinfo=timezone.utc)
+        with patch("mqtt_camera_loudness.data_processor.datetime") as clock:
+            clock.now.return_value = base_time
+            data_processor.process_loudness_data("camera1", 0.25, "rms")
+            data_processor.process_loudness_data("camera1", -42, "dBFS")
+            clock.now.return_value = base_time + timedelta(seconds=5)
+            data_processor.process_loudness_data("camera1", 0.5, "rms")
+            data_processor.process_loudness_data("camera1", -80, "dbfs")
+
+        rows = data_processor.storage_manager.get_raw_loudness("camera1")
+        assert {(row["metric_type"], row["loudness_value"]) for row in rows} == {
+            ("rms", 0.25),
+            ("dBFS", -42),
+        }

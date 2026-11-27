@@ -1,12 +1,47 @@
 """Web server module for serving the loudness monitoring dashboard."""
 
 import logging
+import signal
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 from flask import Flask, jsonify, request, send_from_directory
+
+
+def _parse_timestamp_parameter(name: str) -> Optional[datetime]:
+    value = request.args.get(name)
+    if value is None:
+        return None
+
+    try:
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.tzinfo is None:
+            # Legacy rows can store UTC without an explicit offset.
+            return timestamp
+        return timestamp.astimezone(timezone.utc)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(f"{name} must be an ISO 8601 timestamp") from error
+
+
+def _parse_loudness_query() -> Tuple[Optional[datetime], Optional[datetime], int]:
+    start_time = _parse_timestamp_parameter("start")
+    end_time = _parse_timestamp_parameter("end")
+    if start_time is not None and end_time is not None:
+        if start_time.replace(tzinfo=timezone.utc) > end_time.replace(tzinfo=timezone.utc):
+            raise ValueError("start must be at or before end")
+
+    try:
+        limit = int(request.args.get("limit", "1000"))
+    except ValueError as error:
+        raise ValueError("limit must be a positive 64-bit integer") from error
+    if not 0 < limit < 2**63:
+        raise ValueError("limit must be a positive 64-bit integer")
+
+    return start_time, end_time, limit
 
 
 class WebServer:
@@ -86,33 +121,20 @@ class WebServer:
         def api_loudness_raw():
             """Get raw loudness data."""
             try:
-                camera_name = request.args.get("camera")
-                start_str = request.args.get("start")
-                end_str = request.args.get("end")
-                limit_str = request.args.get("limit", "1000")
+                start_time, end_time, limit = _parse_loudness_query()
+                metric_type = request.args.get("metric_type")
+                if metric_type is not None and metric_type.lower() not in {"dbfs", "rms"}:
+                    raise ValueError("metric_type must be dBFS or rms")
+            except ValueError as error:
+                return jsonify({"success": False, "error": str(error)}), 400
 
-                # Parse parameters
-                start_time = None
-                end_time = None
-                limit = None
-
-                if start_str:
-                    start_time = datetime.fromisoformat(
-                        start_str.replace("Z", "+00:00")
-                    )
-
-                if end_str:
-                    end_time = datetime.fromisoformat(end_str.replace("Z", "+00:00"))
-
-                if limit_str:
-                    limit = int(limit_str)
-
-                # Get data
+            try:
                 data = self.storage_manager.get_raw_loudness(
-                    camera_name=camera_name,
+                    camera_name=request.args.get("camera"),
                     start_time=start_time,
                     end_time=end_time,
                     limit=limit,
+                    metric_type=metric_type,
                 )
 
                 # Convert datetime objects to ISO strings for JSON serialization
@@ -148,30 +170,13 @@ class WebServer:
         def api_loudness_averaged():
             """Get averaged loudness data."""
             try:
-                camera_name = request.args.get("camera")
-                start_str = request.args.get("start")
-                end_str = request.args.get("end")
-                limit_str = request.args.get("limit", "1000")
+                start_time, end_time, limit = _parse_loudness_query()
+            except ValueError as error:
+                return jsonify({"success": False, "error": str(error)}), 400
 
-                # Parse parameters
-                start_time = None
-                end_time = None
-                limit = None
-
-                if start_str:
-                    start_time = datetime.fromisoformat(
-                        start_str.replace("Z", "+00:00")
-                    )
-
-                if end_str:
-                    end_time = datetime.fromisoformat(end_str.replace("Z", "+00:00"))
-
-                if limit_str:
-                    limit = int(limit_str)
-
-                # Get data
+            try:
                 data = self.storage_manager.get_loudness_averages(
-                    camera_name=camera_name,
+                    camera_name=request.args.get("camera"),
                     start_time=start_time,
                     end_time=end_time,
                     limit=limit,
@@ -263,8 +268,9 @@ class WebServer:
             self.app.run(host="0.0.0.0", port=self.port, debug=False, threaded=True)
         except Exception as e:
             self.logger.error(f"Failed to start web server: {e}")
-            self.running = False
             raise
+        finally:
+            self.running = False
 
     def stop(self) -> None:
         """Stop the web server."""
@@ -308,6 +314,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
 
     # Setup logging
     logging.basicConfig(

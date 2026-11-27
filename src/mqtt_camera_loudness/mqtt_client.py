@@ -37,7 +37,8 @@ class MQTTClient:
         # Parse broker URL
         parsed = urlparse(broker_url)
         self.host = parsed.hostname or "localhost"
-        self.port = parsed.port or 1883
+        self.use_tls = parsed.scheme == "mqtts"
+        self.port = parsed.port or (8883 if self.use_tls else 1883)
         self.username = username
         self.password = password
 
@@ -69,6 +70,9 @@ class MQTTClient:
 
         # Ensure client was created successfully
         if self.client is not None:
+            if self.use_tls:
+                self.client.tls_set()
+
             # Set credentials if provided
             if self.username and self.password:
                 self.client.username_pw_set(self.username, self.password)

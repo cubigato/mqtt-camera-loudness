@@ -248,6 +248,7 @@ class StorageManager:
         start_time: Optional[datetime] = None,
         end_time: Optional[datetime] = None,
         limit: Optional[int] = None,
+        metric_type: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Get raw loudness measurements.
 
@@ -256,6 +257,7 @@ class StorageManager:
             start_time: Start time filter (optional)
             end_time: End time filter (optional)
             limit: Maximum number of records to return (optional)
+            metric_type: Filter by metric, ignoring case (optional)
 
         Returns:
             List of loudness measurements as dictionaries
@@ -270,6 +272,10 @@ class StorageManager:
                 if camera_name:
                     query += " AND camera_name = ?"
                     params.append(camera_name)
+
+                if metric_type is not None:
+                    query += " AND metric_type = ? COLLATE NOCASE"
+                    params.append(metric_type)
 
                 if start_time:
                     query += " AND timestamp >= ?"
@@ -404,7 +410,7 @@ class StorageManager:
 
                 stats = {}
 
-                # Raw data statistics
+                # The dashboard labels raw loudness statistics in dBFS.
                 raw_query = """
                     SELECT
                         COUNT(*) as count,
@@ -414,11 +420,12 @@ class StorageManager:
                         MIN(loudness_value) as min_loudness,
                         MAX(loudness_value) as max_loudness
                     FROM loudness_raw
+                    WHERE metric_type = 'dBFS' COLLATE NOCASE
                 """
                 params = []
 
                 if camera_name:
-                    raw_query += " WHERE camera_name = ?"
+                    raw_query += " AND camera_name = ?"
                     params.append(camera_name)
 
                 cursor.execute(raw_query, params)

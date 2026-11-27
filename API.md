@@ -64,6 +64,7 @@ Get raw loudness measurements from the database.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `camera` | string | No | Filter by specific camera name |
+| `metric_type` | string | No | Filter by `dBFS` or `rms` (case-insensitive) |
 | `start` | string | No | Start time in ISO 8601 format (UTC) |
 | `end` | string | No | End time in ISO 8601 format (UTC) |
 | `limit` | integer | No | Maximum number of records to return (default: 1000) |
@@ -78,6 +79,7 @@ Get raw loudness measurements from the database.
       "camera_name": "backyard",
       "timestamp": "2024-01-15T10:30:45.123456",
       "loudness_value": -25.5,
+      "metric_type": "dBFS",
       "created_at": "2024-01-15T10:30:45.123456"
     }
   ],
@@ -152,7 +154,7 @@ curl "http://localhost:8080/api/loudness/averaged?start=2024-01-14T10:00:00Z&end
 
 ### GET /api/stats
 
-Get statistics about the stored loudness data.
+Get statistics about the stored loudness data. Raw statistics use dBFS measurements.
 
 **Parameters:**
 
@@ -166,16 +168,16 @@ Get statistics about the stored loudness data.
   "success": true,
   "stats": {
     "raw_data": {
-      "total_records": 15420,
+      "count": 15420,
+      "avg_loudness": -25.5,
       "oldest": "2024-01-10T08:15:30.123456",
       "newest": "2024-01-15T14:25:45.987654"
     },
     "averaged_data": {
-      "total_records": 1285,
+      "count": 1285,
       "oldest": "2024-01-10T08:20:00.000000",
       "newest": "2024-01-15T14:20:00.000000"
-    },
-    "cameras": ["camera1", "camera2", "backyard"]
+    }
   }
 }
 ```
@@ -224,14 +226,16 @@ All timestamps in the API use ISO 8601 format in UTC timezone:
 - Input: `2024-01-15T10:30:45Z` or `2024-01-15T10:30:45.123456Z`
 - Output: `2024-01-15T10:30:45.123456` (always includes microseconds)
 
-The API accepts both formats with or without the 'Z' suffix for UTC indication.
+Timestamps without an offset are interpreted as UTC. Timestamps with an offset
+are converted to UTC before comparing the requested range.
 
 ## Error Handling
 
 The API returns appropriate HTTP status codes:
 
 - `200 OK` - Successful request
-- `400 Bad Request` - Invalid parameters
+- `400 Bad Request` - Invalid parameters, including malformed timestamps,
+  reversed time ranges, and limits outside the positive signed 64-bit range
 - `500 Internal Server Error` - Server-side error
 
 Error responses include a descriptive error message in the `error` field.

@@ -39,7 +39,7 @@ mqtt:
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `server` | string | Yes | MQTT broker URL in format `mqtt://host:port` |
+| `server` | string | Yes | Broker URL using `mqtt://` or `mqtts://` |
 | `user` | string | No | MQTT username for authentication |
 | `password` | string | No | MQTT password for authentication |
 
@@ -63,10 +63,16 @@ mqtt:
 # Custom port
 mqtt:
   server: mqtt://mqtt.example.com:18830
+
+# TLS with the default port (8883)
+mqtt:
+  server: mqtts://mqtt.example.com
 ```
 
 **Notes:**
-- Only `mqtt://` protocol is currently supported (no SSL/TLS)
+- `mqtt://` defaults to port 1883 and `mqtts://` defaults to port 8883
+- For `mqtts://`, the broker hostname and certificate must validate against the
+  system trust store. Install your CA certificate there if you use a private CA.
 - If `user` and `password` are omitted, anonymous connection is attempted
 - The application subscribes to topics: `frigate/+/audio/dBFS` and `frigate/+/audio/rms`
 

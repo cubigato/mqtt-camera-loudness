@@ -1,6 +1,8 @@
 """Tests for MQTT client module."""
 
-from unittest.mock import Mock, patch
+import pytest
+
+from unittest.mock import Mock, call, patch
 
 from mqtt_camera_loudness.mqtt_client import MQTTClient
 
@@ -40,6 +42,23 @@ class TestMQTTClient:
         assert client.host == "example.com"
         assert client.port == 1883
 
+    @pytest.mark.parametrize(
+        "url,port",
+        [("mqtts://example.com", 8883), ("mqtts://example.com:9883", 9883)],
+    )
+    @patch("mqtt_camera_loudness.mqtt_client.mqtt.Client")
+    def test_secure_url_enables_tls(self, mock_client_class, url, port):
+        client = MQTTClient(url)
+        client.start()
+
+        broker = mock_client_class.return_value
+        assert client.port == port
+        broker.tls_set.assert_called_once_with()
+        broker.connect.assert_called_once_with("example.com", port, 60)
+        tls_setup = broker.mock_calls.index(call.tls_set())
+        connect = broker.mock_calls.index(call.connect("example.com", port, 60))
+        assert tls_setup < connect
+
     @patch("mqtt_camera_loudness.mqtt_client.mqtt.Client")
     def test_setup_client(self, mock_client_class):
         """Test client setup."""
@@ -57,6 +76,7 @@ class TestMQTTClient:
         # Verify client was created and configured
         mock_client_class.assert_called_once()
         mock_client.username_pw_set.assert_called_once_with("testuser", "testpass")
+        mock_client.tls_set.assert_not_called()
 
         # Verify callbacks were set
         assert mock_client.on_connect is not None

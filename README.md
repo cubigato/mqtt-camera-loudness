@@ -293,7 +293,7 @@ uv pip install -e .
 
 The system uses SQLite for data storage with two main tables:
 
-- `loudness_raw`: Individual measurements as received from MQTT
+- `loudness_raw`: At most one measurement per camera and metric every 10 seconds
 - `loudness_averages`: 10-minute averaged values with sample counts
 
 During MQTT monitoring, startup and hourly cleanup remove rows older than

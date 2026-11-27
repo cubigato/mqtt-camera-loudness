@@ -163,6 +163,7 @@ app:
         app.mqtt_client_instance = mock_mqtt
         app.web_server_instance = mock_web
         app.storage_manager = mock_storage
+        app.data_processor_instance = Mock()
 
         # Mock the main loop to exit immediately
         with patch(
@@ -175,6 +176,19 @@ app:
         mock_mqtt.stop.assert_called_once()
         mock_web.stop.assert_called_once()
         mock_storage.close.assert_called_once()
+        app.data_processor_instance.start_background_processing.assert_called_once()
+        app.data_processor_instance.stop_background_processing.assert_called_once()
+
+    def test_mqtt_startup_error_propagates(self, app):
+        app.mqtt_client_instance = Mock()
+        app.mqtt_client_instance.start.side_effect = ConnectionRefusedError
+        app.storage_manager = Mock()
+
+        with pytest.raises(ConnectionRefusedError):
+            app.start()
+
+        assert app.running is False
+        app.storage_manager.close.assert_called_once()
 
     def test_stop_when_not_running(self, app):
         """Test stop when application is not running."""
@@ -299,8 +313,9 @@ class TestMainFunction:
         mock_app_class.assert_called_once_with("custom.yml")
 
     @patch("sys.argv", ["mqtt-camera-loudness", "--web-only"])
+    @patch("mqtt_camera_loudness.main.signal.signal")
     @patch("mqtt_camera_loudness.main.Application")
-    def test_main_web_only_mode(self, mock_app_class):
+    def test_main_web_only_mode(self, mock_app_class, mock_signal):
         """Test main function in web-only mode."""
         from mqtt_camera_loudness.main import main
 
@@ -321,6 +336,8 @@ class TestMainFunction:
         mock_app.setup_logging.assert_called_once()
         mock_app.initialize_components.assert_called_once()
         mock_web_server.start.assert_called_once()
+        mock_signal.assert_called_once_with(signal.SIGTERM, signal.default_int_handler)
+        mock_app.storage_manager.close.assert_called_once()
         # start() should not be called in web-only mode
         mock_app.start.assert_not_called()
 

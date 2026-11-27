@@ -330,25 +330,65 @@ class TestWebServer:
 
     def test_datetime_parameter_parsing(self, client, storage_manager):
         """Test datetime parameter parsing with different formats."""
-        timestamp = datetime.now(timezone.utc)
+        timestamp = datetime(2025, 1, 1, 12, tzinfo=timezone.utc)
         storage_manager.store_raw_loudness("camera1", timestamp, -20.0)
 
-        # Test with Z suffix
-        start_time = timestamp.isoformat() + "Z"
-        response = client.get(f"/api/loudness/raw?start={start_time}")
+        starts = [
+            "2025-01-01T12:00:00Z",
+            "2025-01-01T12:00:00",
+            "2025-01-01T14:00:00+02:00",
+        ]
+        for start in starts:
+            response = client.get("/api/loudness/raw", query_string={"start": start})
+            assert response.status_code == 200
+            assert response.json["count"] == 1
+
+        storage_manager.store_raw_loudness(
+            "camera1", timestamp.replace(tzinfo=None), -30
+        )
+        response = client.get("/api/loudness/raw", query_string={"start": starts[1]})
         assert response.status_code == 200
+        assert response.json["count"] == 2
 
-        # Test with basic ISO format (no timezone)
-        start_time = timestamp.replace(microsecond=0).isoformat()
-        response = client.get(f"/api/loudness/raw?start={start_time}")
-        assert response.status_code == 500  # Expected to fail without timezone info
+    @pytest.mark.parametrize("endpoint", ["raw", "averaged"])
+    @pytest.mark.parametrize(
+        "query,field",
+        [
+            ({"start": "not-a-date"}, "start"),
+            ({"end": "not-a-date"}, "end"),
+            ({"start": "2025-01-02", "end": "2025-01-01"}, "start"),
+            ({"limit": "invalid"}, "limit"),
+            ({"limit": "0"}, "limit"),
+            ({"limit": "-1"}, "limit"),
+            ({"limit": str(2**63)}, "limit"),
+        ],
+    )
+    def test_invalid_loudness_query(self, client, endpoint, query, field):
+        response = client.get(f"/api/loudness/{endpoint}", query_string=query)
 
-    def test_invalid_limit_parameter(self, client):
-        """Test invalid limit parameter handling."""
-        # This should not crash the server
-        response = client.get("/api/loudness/raw?limit=invalid")
-        # Should return 500 due to ValueError when converting to int
-        assert response.status_code == 500
+        assert response.status_code == 400
+        assert response.json["success"] is False
+        assert field in response.json["error"]
+
+    def test_raw_metric_filter_and_statistics(self, client, storage_manager):
+        timestamp = datetime.now(timezone.utc)
+        storage_manager.store_raw_loudness("camera1", timestamp, -40, "dbfs")
+        storage_manager.store_raw_loudness("camera1", timestamp, 0.25, "rms")
+        storage_manager.store_raw_loudness("camera2", timestamp, -80, "dBFS")
+
+        raw_url = "/api/loudness/raw"
+        assert client.get(raw_url, query_string={"camera": "camera1"}).json["count"] == 2
+        response = client.get(
+            raw_url, query_string={"camera": "camera1", "metric_type": "dBFS"}
+        )
+        assert response.status_code == 200
+        assert response.json["count"] == 1
+        assert response.json["data"][0]["loudness_value"] == -40
+        assert client.get(raw_url, query_string={"metric_type": "invalid"}).status_code == 400
+
+        stats = client.get("/api/stats", query_string={"camera": "camera1"}).json["stats"]
+        assert stats["raw_data"]["count"] == 1
+        assert stats["raw_data"]["avg_loudness"] == -40
 
     def test_server_lifecycle(self, storage_manager):
         """Test server start/stop lifecycle."""

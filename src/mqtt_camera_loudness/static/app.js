@@ -119,6 +119,7 @@ async function loadRawData(camera, startTime, endTime) {
     start: startTime.toISOString(),
     end: endTime.toISOString(),
     limit: "200000",
+    metric_type: "dBFS",
   });
 
   if (camera) {
@@ -226,7 +227,7 @@ function updateRawChart(data) {
     const points = [];
     data.forEach((record) => {
       // Only process dBFS data, skip RMS
-      if (record.metric_type === "dBFS") {
+      if (record.metric_type?.toLowerCase() === "dbfs") {
         // Parse UTC timestamp from database and convert to Date object
         const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
         const loudness = parseFloat(record.loudness_value);
@@ -463,7 +464,7 @@ function updateStats(stats) {
   // Raw data stats
   if (stats.raw_data) {
     const rawStats = stats.raw_data;
-    const avgLoudness = rawStats.avg_loudness
+    const avgLoudness = Number.isFinite(rawStats.avg_loudness)
       ? rawStats.avg_loudness.toFixed(2)
       : "N/A";
 
@@ -484,7 +485,7 @@ function updateStats(stats) {
   // Averaged data stats
   if (stats.averaged_data) {
     const avgStats = stats.averaged_data;
-    const overallAvg = avgStats.avg_loudness
+    const overallAvg = Number.isFinite(avgStats.avg_loudness)
       ? avgStats.avg_loudness.toFixed(2)
       : "N/A";
 

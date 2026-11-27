@@ -107,6 +107,9 @@ class Application:
             else:
                 raise RuntimeError("MQTT client not initialized")
 
+            if self.data_processor_instance is not None:
+                self.data_processor_instance.start_background_processing()
+
             # Start web server in separate thread
             if self.web_server_instance is not None:
                 self.web_thread = threading.Thread(
@@ -143,6 +146,7 @@ class Application:
             self.logger.info("Received interrupt signal")
         except Exception as e:
             self.logger.error(f"Application error: {e}")
+            raise
         finally:
             self.stop()
 
@@ -157,6 +161,9 @@ class Application:
         # Stop MQTT client
         if self.mqtt_client_instance:
             self.mqtt_client_instance.stop()
+
+        if self.data_processor_instance is not None:
+            self.data_processor_instance.stop_background_processing()
 
         # Stop web server
         if self.web_server_instance:
@@ -206,9 +213,12 @@ def main() -> None:
     # Setup logging
     app.setup_logging()
 
-    # Setup signal handlers
-    signal.signal(signal.SIGINT, app.signal_handler)
-    signal.signal(signal.SIGTERM, app.signal_handler)
+    if args.web_only:
+        # Werkzeug stops serving when interrupted by KeyboardInterrupt.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+    else:
+        signal.signal(signal.SIGINT, app.signal_handler)
+        signal.signal(signal.SIGTERM, app.signal_handler)
 
     # Initialize and start
     app.initialize_components()
@@ -217,7 +227,13 @@ def main() -> None:
         # Start only web server
         app.logger.info("Starting in web-only mode")
         if app.web_server_instance is not None:
-            app.web_server_instance.start()
+            try:
+                app.web_server_instance.start()
+            except KeyboardInterrupt:
+                app.logger.info("Received interrupt signal")
+            finally:
+                if app.storage_manager is not None:
+                    app.storage_manager.close()
         else:
             raise RuntimeError("Web server not initialized")
     else:
