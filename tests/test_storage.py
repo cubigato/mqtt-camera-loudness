@@ -3,8 +3,9 @@
 import pytest
 import sqlite3
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from mqtt_camera_loudness.storage import StorageManager
 
@@ -216,6 +217,8 @@ class TestStorageManager:
         storage_manager.store_raw_loudness("camera1", recent_timestamp, -25.0)
         storage_manager.store_loudness_average("camera1", recent_timestamp, -25.0, 100)
 
+        assert storage_manager.cleanup_old_data(retention_days=0) == 0
+
         # Cleanup with 30-day retention
         deleted_count = storage_manager.cleanup_old_data(retention_days=30)
         assert deleted_count == 2  # Should delete 2 old records
@@ -228,6 +231,35 @@ class TestStorageManager:
         assert len(avg_data) == 1
         assert raw_data[0]["loudness_value"] == -25.0
         assert avg_data[0]["average_loudness"] == -25.0
+
+    def test_cleanup_preserves_newer_legacy_rows_on_cutoff_day(self, storage_manager):
+        cutoff = datetime(2025, 8, 1, 23, tzinfo=timezone.utc)
+        expired = (cutoff - timedelta(seconds=1)).astimezone(
+            timezone(timedelta(hours=2))
+        )
+        legacy_row = (cutoff + timedelta(seconds=1)).replace(tzinfo=None)
+
+        storage_manager.store_raw_loudness("camera1", expired, -20.0)
+        storage_manager.store_loudness_average("camera1", expired, -20.0, 1)
+        with storage_manager._get_connection() as conn:
+            conn.execute(
+                "INSERT INTO loudness_raw (camera_name, timestamp, loudness_value) "
+                "VALUES (?, ?, ?)",
+                ("camera1", legacy_row.isoformat(sep=" "), -25.0),
+            )
+            conn.commit()
+        storage_manager.store_loudness_average("camera1", cutoff, -25.0, 1)
+
+        with patch("mqtt_camera_loudness.storage.datetime") as clock:
+            clock.now.return_value = cutoff + timedelta(days=30)
+            assert storage_manager.cleanup_old_data(retention_days=30) == 2
+
+        assert [
+            row["loudness_value"] for row in storage_manager.get_raw_loudness()
+        ] == [-25.0]
+        assert [
+            row["average_loudness"] for row in storage_manager.get_loudness_averages()
+        ] == [-25.0]
 
     def test_get_database_info(self, storage_manager):
         """Test getting database information."""

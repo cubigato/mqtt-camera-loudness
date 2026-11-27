@@ -92,6 +92,29 @@ mqtt:
         with pytest.raises(ConfigurationError, match="Configuration file not found"):
             config.load()
 
+    @pytest.mark.parametrize("retention_days", ["-1", "1.5", "false"])
+    def test_invalid_data_retention(self, tmp_path, retention_days):
+        config_file = tmp_path / "retention.yml"
+        config_file.write_text(
+            "mqtt:\n  server: mqtt://localhost\n"
+            f"app:\n  data_retention_days: {retention_days}\n"
+        )
+
+        with pytest.raises(ConfigurationError, match="data_retention_days"):
+            Config(str(config_file)).load()
+
+    @pytest.mark.parametrize("setting,expected", [("0", 0), ("null", 30)])
+    def test_data_retention_configuration(self, tmp_path, setting, expected):
+        config_file = tmp_path / "retention.yml"
+        config_file.write_text(
+            "mqtt:\n  server: mqtt://localhost\n"
+            f"app:\n  data_retention_days: {setting}\n"
+        )
+        config = Config(str(config_file))
+        config.load()
+
+        assert config.get_data_retention_days() == expected
+
     def test_invalid_yaml(self):
         """Test error with invalid YAML syntax."""
         config_content = """

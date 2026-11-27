@@ -179,7 +179,7 @@ data_retention_days: 0
 
 **Notes:**
 - Set to `0` to disable automatic cleanup
-- Cleanup runs when the application starts
+- Cleanup runs at startup and hourly during full MQTT monitoring
 - Both raw and averaged data are affected
 
 ### log_level

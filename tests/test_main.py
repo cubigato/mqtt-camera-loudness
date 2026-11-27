@@ -3,10 +3,15 @@
 import pytest
 import tempfile
 import signal
+import sqlite3
 from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch
 
-from mqtt_camera_loudness.main import Application
+from mqtt_camera_loudness.main import (
+    Application,
+    RETENTION_CLEANUP_INTERVAL_SECONDS,
+    RETENTION_CLEANUP_RETRY_SECONDS,
+)
 from mqtt_camera_loudness.config import ConfigurationError
 
 
@@ -176,21 +181,76 @@ app:
         app.running = False
         app.stop()  # Should not raise any errors
 
+    @pytest.mark.parametrize(
+        "retention_days,first_result,delay,expected_counts",
+        [
+            (30, 0, RETENTION_CLEANUP_INTERVAL_SECONDS, [1, 1, 2]),
+            (
+                30,
+                sqlite3.OperationalError("database is locked"),
+                RETENTION_CLEANUP_RETRY_SECONDS,
+                [1, 1, 2],
+            ),
+            (0, 0, RETENTION_CLEANUP_INTERVAL_SECONDS, [0, 0, 0]),
+        ],
+        ids=["hourly", "retry-after-lock", "disabled"],
+    )
+    def test_retention_schedule(
+        self, app, monkeypatch, retention_days, first_result, delay, expected_counts
+    ):
+        app.mqtt_client_instance = Mock()
+        app.web_server_instance = Mock()
+        app.storage_manager = Mock()
+        cleanup = app.storage_manager.cleanup_old_data
+        cleanup.side_effect = [first_result, 0]
+        observed_counts = []
+        elapsed = 0
+        steps = iter((delay - 1, 1))
+
+        def advance_time(_seconds):
+            nonlocal elapsed
+            observed_counts.append(cleanup.call_count)
+            step = next(steps, None)
+            if step is None:
+                raise KeyboardInterrupt
+            elapsed += step
+
+        clock = Mock(monotonic=lambda: elapsed, sleep=advance_time)
+        monkeypatch.setattr("mqtt_camera_loudness.main.time", clock)
+        monkeypatch.setattr(
+            app.config, "get_data_retention_days", lambda: retention_days
+        )
+        app.start()
+
+        assert observed_counts == expected_counts
+        assert all(call.args == (retention_days,) for call in cleanup.call_args_list)
+
     def test_stop_with_missing_components(self, app):
         """Test stop with some missing components."""
         app.running = True
         app.stop()
         # Should not raise errors even with None components
 
-    def test_signal_handler(self, app):
-        """Test signal handler functionality."""
-        app.running = True
-        mock_stop = Mock()
-        app.stop = mock_stop
+    def test_signal_during_cleanup_defers_shutdown(self, app):
+        app.mqtt_client_instance = Mock()
+        app.web_server_instance = Mock()
+        app.storage_manager = Mock()
+        stopped_during_cleanup = []
 
-        app.signal_handler(signal.SIGINT, None)
+        def request_shutdown(_retention_days):
+            app.signal_handler(signal.SIGINT, None)
+            stopped_during_cleanup.append(app.mqtt_client_instance.stop.called)
 
-        mock_stop.assert_called_once()
+        app.storage_manager.cleanup_old_data.side_effect = request_shutdown
+        with patch(
+            "mqtt_camera_loudness.main.time.sleep",
+            side_effect=[None, KeyboardInterrupt],
+        ) as sleep:
+            app.start()
+
+        assert stopped_during_cleanup == [False]
+        sleep.assert_called_once()
+        app.mqtt_client_instance.stop.assert_called_once()
 
 
 class TestMainFunction:

@@ -296,7 +296,8 @@ The system uses SQLite for data storage with two main tables:
 - `loudness_raw`: Individual measurements as received from MQTT
 - `loudness_averages`: 10-minute averaged values with sample counts
 
-Data is automatically cleaned up based on the `data_retention_days` setting.
+During MQTT monitoring, startup and hourly cleanup remove rows older than
+`data_retention_days` from both tables. A value of `0` disables cleanup.
 
 ## Troubleshooting
 

@@ -457,32 +457,36 @@ class StorageManager:
         """Clean up old data beyond retention period.
 
         Args:
-            retention_days: Number of days to retain data
+            retention_days: Number of days to retain data, or zero to skip cleanup
 
         Returns:
             Number of records deleted
         """
-        try:
-            cutoff_date = datetime.now(timezone.utc) - timedelta(days=retention_days)
-            deleted_count = 0
+        if retention_days < 0:
+            raise ValueError("retention_days must be non-negative")
+        if retention_days == 0:
+            return 0
 
+        now = datetime.now(timezone.utc)
+        if retention_days >= now.toordinal():
+            return 0
+        cutoff = now - timedelta(days=retention_days)
+        # Keep the timestamp index usable and allow for any stored UTC offset.
+        candidate_end = cutoff + timedelta(days=1)
+        bounds = (candidate_end.isoformat(), cutoff.isoformat())
+
+        try:
             with self.lock:
                 with self._get_connection() as conn:
                     cursor = conn.cursor()
 
-                    # Delete old raw data
-                    # Convert datetime to ISO format string to avoid deprecation warning
-                    cutoff_date_str = (
-                        cutoff_date.isoformat()
-                        if isinstance(cutoff_date, datetime)
-                        else cutoff_date
-                    )
+                    # Older databases also contain timestamps with a space separator.
                     cursor.execute(
                         """
                         DELETE FROM loudness_raw
-                        WHERE timestamp < ?
+                        WHERE timestamp < ? AND julianday(timestamp) < julianday(?)
                     """,
-                        (cutoff_date_str,),
+                        bounds,
                     )
                     raw_deleted = cursor.rowcount
 
@@ -490,9 +494,9 @@ class StorageManager:
                     cursor.execute(
                         """
                         DELETE FROM loudness_averages
-                        WHERE timestamp < ?
+                        WHERE timestamp < ? AND julianday(timestamp) < julianday(?)
                     """,
-                        (cutoff_date_str,),
+                        bounds,
                     )
                     avg_deleted = cursor.rowcount
 

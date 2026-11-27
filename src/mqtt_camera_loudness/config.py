@@ -121,12 +121,11 @@ class Config:
                 raise ConfigurationError("buffer_duration_minutes must be positive")
 
         # Validate data_retention_days
-        retention_days = app_config.get("data_retention_days")
-        if retention_days is not None:
-            if not isinstance(retention_days, int):
-                raise ConfigurationError("data_retention_days must be an integer")
-            if retention_days < 1:
-                raise ConfigurationError("data_retention_days must be at least 1")
+        retention_days = self.get_data_retention_days()
+        if type(retention_days) is not int or retention_days < 0:
+            raise ConfigurationError(
+                "data_retention_days must be a non-negative integer"
+            )
 
         # Validate log_level
         log_level = app_config.get("log_level")
@@ -175,7 +174,8 @@ class Config:
 
     def get_data_retention_days(self) -> int:
         """Get data retention period in days."""
-        return self.app.get("data_retention_days", 30)
+        retention_days = self.app.get("data_retention_days")
+        return 30 if retention_days is None else retention_days
 
     def get_log_level(self) -> str:
         """Get logging level."""
