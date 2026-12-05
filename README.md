@@ -1,352 +1,133 @@
 # MQTT Camera Loudness Monitor
 
-> ⚠️ **Beta Software Notice**: This project is currently in beta. While functional, it may contain bugs and the API may change in future versions. Use in production environments at your own risk.
+Compare busy and quiet periods on a street using audio from a fixed Frigate camera.
+The dashboard and exporter show the fraction of time above the camera's noise threshold
+and the energy-equivalent digital level. Wind, rain, speech and changes in microphone
+gain also affect the readings. Compare periods from the same camera at a stable gain.
 
-A Python service that monitors loudness levels from Frigate NVR cameras via MQTT
-and provides a web dashboard and a Prometheus-compatible metrics endpoint.
+## Deploy with Docker Compose
 
-## Screenshots
+1. Enable audio detection in Frigate. The monitor subscribes to `frigate/+/audio/rms`.
+2. Keep your existing `config.yml`. On a fresh installation, copy `config.example.yml`
+   to `config.yml` and set the broker address and optional credentials.
+   The broker must be reachable from the container and the config readable by its user.
+3. For VictoriaMetrics deployments, set `app.storage_mode: memory` and
+   `app.memory_history_hours: 24` in the private config. The example uses these
+   settings. Existing configs that omit the storage mode continue to use SQLite.
+4. In the repository directory, run the following commands.
 
-### Web Dashboard (Dark Mode)
-![Dashboard Overview](screenshot_dark.png)
-
-*Real-time monitoring dashboard with interactive charts, camera selection, and time range filtering showing 24-hour loudness trends*
-
-## Features
-
-- **Real-time MQTT monitoring** of Frigate camera audio levels
-- **SQLite or RAM-only history** for both raw data and 10-minute averages
-- **Prometheus and OpenMetrics** scraping with VictoriaMetrics or Grafana Alloy
-- **Web dashboard** with interactive charts and statistics
-- **Configurable buffering** and data retention
-- **Multiple camera support** with individual tracking
-- **RESTful API** for data access
-- **Dark mode interface** for comfortable viewing
-- **Docker support** for easy deployment
-
-## Quick Start
-
-### Using Docker (Recommended)
-
-1. Create a configuration file:
 ```bash
-cat > config.yml << EOF
-mqtt:
-  server: mqtt://your-mqtt-broker:1883
-  user: your_mqtt_username
-  password: your_mqtt_password
-
-app:
-  database_path: /data/loudness.db
-  web_port: 8080
-  buffer_duration_minutes: 10
-  data_retention_days: 30
-  log_level: INFO
-EOF
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+curl -fsS http://localhost:8080/metrics
 ```
 
-2. Run with Docker:
+Open the dashboard on the same host and port. The Compose defaults use port 8080
+inside and outside the container. If your config uses `app.web_port: 8081`, set
+`APP_PORT=8081` in the Compose `.env` file. Set `PUBLISH_PORT=8081` there as well
+to use 8081 on the host. A SQLite database at `/data/loudness.db` or
+`./loudness.db` persists in the named volume. An existing host database requires
+an explicit mount or copy into that volume.
+
+### Deploy a published image with Ansible
+
+The build host publishes the image. Give the deployment role the resulting
+fully qualified image reference, including its `@sha256:…` digest. The target
+host needs registry pull access and a container architecture matching the image.
+
+1. Deploy `compose.yaml` in the Compose project directory. Render `config.yml`
+   beside it using the MQTT broker address and credentials from inventory or
+   Ansible Vault. The service reads it at `/app/config.yml`. Set the storage mode
+   and dashboard history in this file. RAM history starts empty on each restart.
+2. Set `LOUDNESS_IMAGE` to the published reference in the project's `.env`.
+   Set `APP_PORT` to match `app.web_port` and `PUBLISH_PORT` to the host port
+   that the scraper can reach. Both default to 8080.
+3. From that directory, run the commands below. Have the role recreate the
+   service when the contents of the bind-mounted config change so the process
+   loads the new settings. To roll back, restore the previous image digest and
+   repeat the pull and start steps.
+
 ```bash
-docker run -d \
-  --name mqtt-camera-loudness \
-  -p 8080:8080 \
-  -v $(pwd)/config.yml:/app/config.yml:ro \
-  -v mqtt-loudness-data:/data \
-  --restart unless-stopped \
-  mqtt-camera-loudness
+docker compose config --quiet
+docker compose pull mqtt-camera-loudness
+docker compose up -d --no-build mqtt-camera-loudness
+docker compose ps
 ```
 
-3. Access the dashboard at `http://localhost:8080`
+## Scrape with VictoriaMetrics
 
-### Native Installation
+Frigate publishes RMS blocks to MQTT. The monitor consumes those blocks and
+serves gauges on HTTP `/metrics`. The scraper initiates the HTTP connection
+every 15 seconds. The application connects to the MQTT broker for its input.
 
-1. Install [uv](https://docs.astral.sh/uv/) package manager:
+- If single-node VictoriaMetrics already scrapes exporters directly, add this
+  job to its `-promscrape.config`.
+- If vmagent collects for your installation, add the job to vmagent and keep
+  its existing `-remoteWrite.url` and tenant settings. Query the destination
+  VictoriaMetrics instance. Configure one scrape path for this exporter.
+
+Merge the job entry into the existing `scrape_configs` list. When the Ansible
+role manages a vmagent `scrape_config_files` fragment, render just the list of
+jobs in that fragment. Set the target to the inventory DNS name and published
+port reachable **from the scraper**. On a shared container network the service
+name and internal port also work. Run the existing scraper reload handler after
+a change (vmagent accepts `SIGHUP`). [Scrape job](victoriametrics-scrape.yml) ·
+[VictoriaMetrics scrape configuration](https://docs.victoriametrics.com/victoriametrics/vmagent/#configuration-update)
+
+**Verify a rollout.** From the scraper network, request
+`http://<monitor-host>:<published-port>/healthz` (HTTP 204) and `/metrics`.
+Check the scraper's `/targets` page for the job and its last scrape error.
+Run the following queries in VMUI or Grafana. If `up` is 1 and
+`mqtt_camera_loudness_mqtt_connected` is 0, check broker connectivity and
+credentials. If both are 1 and RMS is absent, check that Frigate audio detection
+is enabled and that live messages reach `frigate/<camera>/audio/rms`.
+
+| Query | Expected result |
+|---|---|
+| `up{job="mqtt-camera-loudness"}` | 1 when the scraper can reach the exporter |
+| `mqtt_camera_loudness_mqtt_connected` | 1 when the monitor is connected to the MQTT broker |
+| `mqtt_camera_loudness_rms{job="mqtt-camera-loudness"}` | Current RMS reading per camera with recent input |
+| `100 * mqtt_camera_loudness_activity_ratio` | Percentage of observed audio above the camera threshold |
+| `mqtt_camera_loudness_energy_dbfs` | Energy-equivalent digital level in dBFS |
+| `mqtt_camera_loudness_coverage_ratio` | Estimated fraction of the window observed, 0 to 1 |
+
+A 15-second scrape interval captures the last completed five-minute window multiple
+times. Instantaneous RMS appears on the first live message. Traffic and energy
+appear at the end of a window with at least 80% coverage. After startup that can
+take almost two windows. Missing input creates gaps in the series.
+
+## Window calculations
+
+All valid RMS blocks contribute, including silence. A raw sample per camera per
+ten-second slot is kept separately for the dashboard. For equal-duration blocks
+the energy-equivalent level is `10 * log10(mean((RMS / 32768)²))`. The activity
+ratio is the fraction of blocks strictly above the configured threshold. An isolated
+loud vehicle can raise the energy level while the activity ratio stays low.
+
+The fallback threshold of −66.3 dBFS is a starting point for the original installation.
+For another microphone, start around 6 dB above its quiet-night 20th percentile
+and compare representative quiet and busy periods. Set overrides in
+`app.activity_thresholds_dbfs` using the exact Frigate camera names. These are digital
+levels referenced to full scale. Absolute environmental dB(A) would require a
+calibrated measurement chain and frequency weighting.
+
+The SQLite backend adds a separate window table on startup. Historical arithmetic
+dBFS averages remain accessible in the dashboard and API. Historical 10-second
+samples lack the full block sequence needed to reconstruct the new values exactly.
+
+## Native usage and references
+
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-2. Clone and install:
-```bash
-git clone <repository-url>
-cd mqtt-camera-loudness
 uv sync
-uv pip install -e .
-```
-
-3. Create configuration and run:
-```bash
-cp config.yml.example config.yml
-# Edit config.yml with your MQTT settings
-mqtt-camera-loudness
-```
-
-## Architecture
-
-The system consists of several components:
-
-- **MQTT Client**: Connects to your MQTT broker and subscribes to Frigate audio topics
-- **Data Processor**: Buffers incoming data and calculates rolling averages
-- **Storage Manager**: Handles SQLite database operations
-- **Web Server**: Provides dashboard and REST API endpoints
-- **Frontend**: Separate HTML, CSS, and JavaScript files for clean code organization
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed technical documentation.
-
-## Documentation
-
-- **[API Documentation](API.md)** - Complete REST API reference
-- **[Configuration Guide](CONFIGURATION.md)** - Detailed configuration options
-- **[Logging Documentation](LOGGING.md)** - Logging configuration and troubleshooting
-- **[Architecture Overview](ARCHITECTURE.md)** - Technical system design
-
-## Configuration
-
-Create a `config.yml` file in your working directory:
-
-```yaml
-mqtt:
-  server: mqtt://your-mqtt-broker:1883
-  user: your_mqtt_username
-  password: your_mqtt_password
-
-app:
-  database_path: ./loudness.db
-  web_port: 8080
-  buffer_duration_minutes: 10
-  data_retention_days: 30
-  log_level: INFO
-```
-
-### Key Configuration Options
-
-- `mqtt.server`: MQTT broker URL (format: `mqtt://host:port`)
-- `mqtt.user`: MQTT username (optional)
-- `mqtt.password`: MQTT password (optional)
-- `app.database_path`: Path to SQLite database file
-- `app.storage_mode`: Use `sqlite` for persistent history or `memory` for RAM-only history
-- `app.memory_history_hours`: RAM history window (default: 24)
-- `app.web_port`: Port for the web dashboard
-- `app.buffer_duration_minutes`: Interval for calculating averages (default: 10)
-- `app.data_retention_days`: How long to keep data (default: 30)
-
-See [collector configuration](API.md#metrics) for the `/metrics` endpoint
-and [RAM history sizing](CONFIGURATION.md#ram-only-dashboard-history) for
-examples with ten cameras.
-- `app.log_level`: Logging level (DEBUG, INFO, WARNING, ERROR)
-
-See [CONFIGURATION.md](CONFIGURATION.md) for detailed configuration documentation and examples.
-
-## Usage
-
-### Full Application
-
-Run the complete monitoring system:
-
-```bash
-mqtt-camera-loudness
-```
-
-Or with a custom config file:
-
-```bash
-mqtt-camera-loudness -c /path/to/config.yml
-```
-
-### Web Dashboard Only
-
-If you only want to view existing data without MQTT monitoring:
-
-```bash
-mqtt-camera-loudness-web
-```
-
-Or:
-
-```bash
-mqtt-camera-loudness --web-only
-```
-
-## Web Dashboard
-
-Access the dashboard at `http://localhost:8080` (or your configured port).
-
-### Features:
-- **Camera selection**: Choose specific cameras or view all
-- **Time range filtering**: 1 hour to 30 days
-- **Real-time updates**: Optional auto-refresh every 30 seconds
-- **Multiple data views**: Raw data and 10-minute averages
-- **Statistics**: Data counts, averages, and time ranges
-- **Dark/Light mode**: Toggle for comfortable viewing
-- **Responsive design**: Works on desktop and mobile devices
-
-## API Endpoints
-
-The web server provides REST API endpoints:
-
-### Get Available Cameras
-```
-GET /api/cameras
-```
-
-### Get Raw Loudness Data
-```
-GET /api/loudness/raw?camera=CAMERA_NAME&start=ISO_TIMESTAMP&end=ISO_TIMESTAMP&limit=1000
-```
-
-### Get Averaged Loudness Data
-```
-GET /api/loudness/averaged?camera=CAMERA_NAME&start=ISO_TIMESTAMP&end=ISO_TIMESTAMP&limit=1000
-```
-
-### Get Statistics
-```
-GET /api/stats?camera=CAMERA_NAME
-```
-
-### Get System Status
-```
-GET /api/status
-```
-
-For complete API documentation with examples and parameter details, see [API.md](API.md).
-
-## Frigate Integration
-
-This monitor expects Frigate to publish audio level data to MQTT topics in the following format:
-
-- `frigate/CAMERA_NAME/audio/dBFS` - Audio level in dBFS
-- `frigate/CAMERA_NAME/audio/rms` - RMS audio level (optional)
-
-Ensure your Frigate configuration includes audio monitoring for the cameras you want to track.
-
-## Docker Deployment
-
-### Docker Compose
-
-Create a `docker-compose.yml` file:
-
-```yaml
-version: '3.8'
-
-services:
-  mqtt-camera-loudness:
-    build: .
-    container_name: mqtt-camera-loudness
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./config.yml:/app/config.yml:ro
-      - mqtt-loudness-data:/data
-    restart: unless-stopped
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-volumes:
-  mqtt-loudness-data:
-```
-
-Run with Docker Compose:
-
-```bash
-docker-compose up -d
-```
-
-### Docker Image Details
-
-The Docker image is built with:
-- **Base**: The official Python 3.13 slim image on Debian 13 (Trixie)
-- **Build**: uv 0.13.10 installs the production dependencies from `uv.lock`
-- **Runtime**: The installed application and its virtual environment are copied from the build stage
-- **Health Check**: Automatically tests API availability
-- **Security**: Runs as non-root user `mqtt-loudness`
-- **Volumes**: `/data` for persistent database storage
-
-With Podman, use the Docker image format to keep the image health check:
-
-```bash
-podman build --format docker -t mqtt-camera-loudness .
-```
-
-## Development
-
-### Running Tests
-
-```bash
+uv run mqtt-camera-loudness -c config.yml
 uv run pytest
 ```
 
-### Code Formatting
-
-```bash
-uv run black .
-```
-
-### Linting
-
-```bash
-uv run flake8
-```
-
-### Development Installation
-
-```bash
-uv sync --dev
-uv pip install -e .
-```
-
-## Data Storage
-
-The system uses SQLite for data storage with two main tables:
-
-- `loudness_raw`: At most one measurement per camera and metric every 10 seconds
-- `loudness_averages`: 10-minute averaged values with sample counts
-
-During MQTT monitoring, startup and hourly cleanup remove rows older than
-`data_retention_days` from both tables. A value of `0` disables cleanup.
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Connection refused to MQTT broker**
-   - Check your `config.yml` MQTT settings
-   - Verify the broker is accessible
-   - Check username/password if authentication is required
-
-2. **No data appearing in dashboard**
-   - Verify Frigate is publishing audio data to MQTT
-   - Check the MQTT topics match the expected format
-   - Review application logs for errors
-
-3. **Web dashboard not accessible**
-   - Check if the port is already in use
-   - Verify firewall settings
-   - Try a different port in the configuration
-
-### Logging
-
-Logs are written to both console and `mqtt-camera-loudness.log` file. Increase log level to `DEBUG` for more detailed information.
-
-For comprehensive logging documentation, including log formats, rotation, and troubleshooting, see [LOGGING.md](LOGGING.md).
-
-### Database Issues
-
-If you encounter database issues, you can:
-
-1. Check database integrity:
-```bash
-sqlite3 loudness.db "PRAGMA integrity_check;"
-```
-
-2. Backup and recreate:
-```bash
-cp loudness.db loudness.db.backup
-rm loudness.db
-# Restart the application to recreate the database
-```
+- [Configuration and RAM sizing](CONFIGURATION.md)
+- [API, Prometheus/OpenMetrics and Grafana Alloy](API.md)
+- [Architecture](ARCHITECTURE.md)
+- [Logging](LOGGING.md)
 
 ## Contributing
 
@@ -378,7 +159,7 @@ Copyright 2025 cubigato GmbH
 
 For issues and questions:
 
-1. Check the troubleshooting section above
+1. Check the deployment and configuration guides
 2. Review existing issues on GitHub
 3. Create a new issue with detailed information about your setup and the problem
 

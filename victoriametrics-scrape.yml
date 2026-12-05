@@ -1,0 +1,6 @@
+scrape_configs:
+  - job_name: mqtt-camera-loudness
+    scrape_interval: 15s
+    static_configs:
+      # Host and published port reachable from VictoriaMetrics or vmagent
+      - targets: ["monitor.example.org:8080"]

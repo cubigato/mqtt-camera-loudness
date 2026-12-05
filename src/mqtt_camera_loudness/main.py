@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+from logging.handlers import RotatingFileHandler
 import signal
 import sqlite3
 import sys
@@ -59,7 +60,9 @@ class Application:
             format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
             handlers=[
                 logging.StreamHandler(),
-                logging.FileHandler("mqtt-camera-loudness.log"),
+                RotatingFileHandler(
+                    "mqtt-camera-loudness.log", maxBytes=5 * 1024**2, backupCount=2
+                ),
             ],
         )
 
@@ -83,10 +86,10 @@ class Application:
             )
 
             # Initialize data processor
-            buffer_duration = self.config.get_buffer_duration_minutes()
             self.data_processor_instance = data_processor.DataProcessor(
                 storage_manager=self.storage_manager,
-                buffer_duration_minutes=buffer_duration,
+                window_seconds=self.config.get_analysis_window_seconds(),
+                thresholds=self.config.get_activity_thresholds(),
                 metrics=metrics,
             )
 

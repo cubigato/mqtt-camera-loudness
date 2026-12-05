@@ -77,3 +77,4 @@ config.local.yml
 .tmp/
 temp/
 /config.yml
+/build-and-push.sh

@@ -56,8 +56,7 @@ class StorageManager:
             cursor: Database cursor
         """
         # Raw loudness data table
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS loudness_raw (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 camera_name TEXT NOT NULL,
@@ -66,12 +65,10 @@ class StorageManager:
                 metric_type TEXT DEFAULT 'dBFS',
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-        """
-        )
+        """)
 
         # 10-minute averages table
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS loudness_averages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 camera_name TEXT NOT NULL,
@@ -80,25 +77,30 @@ class StorageManager:
                 sample_count INTEGER NOT NULL,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-        """
-        )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS rms_windows (
+                camera_name TEXT NOT NULL, window_end INTEGER NOT NULL,
+                duration_seconds INTEGER NOT NULL, sample_count INTEGER NOT NULL,
+                threshold_dbfs REAL NOT NULL, coverage_ratio REAL NOT NULL,
+                activity_ratio REAL, mean_square REAL,
+                PRIMARY KEY (window_end, camera_name)
+            )
+        """)
 
         # Schema version table for migrations
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER PRIMARY KEY,
                 applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
-        """
-        )
+        """)
 
         # Insert initial schema version
-        cursor.execute(
-            """
+        cursor.execute("""
             INSERT OR IGNORE INTO schema_version (version) VALUES (1)
-        """
-        )
+        """)
 
     def _create_indexes(self, cursor: sqlite3.Cursor) -> None:
         """Create database indexes.
@@ -107,34 +109,26 @@ class StorageManager:
             cursor: Database cursor
         """
         # Indexes for raw data
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_loudness_raw_camera_time
             ON loudness_raw (camera_name, timestamp)
-        """
-        )
+        """)
 
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_loudness_raw_timestamp
             ON loudness_raw (timestamp)
-        """
-        )
+        """)
 
         # Indexes for averages
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_loudness_averages_camera_time
             ON loudness_averages (camera_name, timestamp)
-        """
-        )
+        """)
 
-        cursor.execute(
-            """
+        cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_loudness_averages_timestamp
             ON loudness_averages (timestamp)
-        """
-        )
+        """)
 
     @contextmanager
     def _get_connection(self):
@@ -372,6 +366,41 @@ class StorageManager:
             self.logger.error(f"Failed to retrieve average loudness data: {e}")
             raise
 
+    def store_window(self, row):
+        with self.lock, self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO rms_windows
+                (camera_name, window_end, duration_seconds, sample_count,
+                 threshold_dbfs, coverage_ratio, activity_ratio, mean_square)
+                VALUES (:camera_name, :window_end, :duration_seconds, :sample_count,
+                        :threshold_dbfs, :coverage_ratio, :activity_ratio, :mean_square)
+            """,
+                row,
+            )
+            conn.commit()
+
+    def get_windows(self, camera, start, end, limit):
+        query = "SELECT * FROM rms_windows WHERE 1=1"
+        params = []
+        if camera:
+            query += " AND camera_name = ?"
+            params.append(camera)
+        if start is not None:
+            query += " AND window_end >= ?"
+            params.append(start)
+        if end is not None:
+            query += " AND window_end <= ?"
+            params.append(end)
+        with self._get_connection() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    query + " ORDER BY window_end DESC, camera_name LIMIT ?",
+                    params + [limit],
+                )
+            ]
+
     def get_available_cameras(self) -> List[str]:
         """Get list of available cameras.
 
@@ -381,13 +410,12 @@ class StorageManager:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute(
-                    """
+                cursor.execute("""
                     SELECT DISTINCT camera_name
                     FROM loudness_raw
+                    UNION SELECT camera_name FROM rms_windows
                     ORDER BY camera_name
-                """
-                )
+                """)
                 rows = cursor.fetchall()
                 return [row[0] for row in rows]
 
@@ -506,13 +534,18 @@ class StorageManager:
                         bounds,
                     )
                     avg_deleted = cursor.rowcount
+                    cursor.execute(
+                        "DELETE FROM rms_windows WHERE window_end < ?",
+                        (cutoff.timestamp(),),
+                    )
+                    windows_deleted = cursor.rowcount
 
                     conn.commit()
-                    deleted_count = raw_deleted + avg_deleted
+                    deleted_count = raw_deleted + avg_deleted + windows_deleted
 
             self.logger.info(
                 f"Cleaned up {deleted_count} old records "
-                f"(raw: {raw_deleted}, averages: {avg_deleted}) "
+                f"(raw: {raw_deleted}, averages: {avg_deleted}, windows: {windows_deleted}) "
                 f"older than {retention_days} days"
             )
 
@@ -558,12 +591,10 @@ class StorageManager:
                     cursor = conn.cursor()
 
                     # Get table information
-                    cursor.execute(
-                        """
+                    cursor.execute("""
                         SELECT name FROM sqlite_master
                         WHERE type='table' AND name NOT LIKE 'sqlite_%'
-                    """
-                    )
+                    """)
                     tables = [row[0] for row in cursor.fetchall()]
                     info["tables"] = tables
 

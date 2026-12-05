@@ -99,6 +99,22 @@ class Config:
         if not isinstance(app_config, dict):
             raise ConfigurationError("'app' section must be a dictionary")
 
+        duration = self.get_analysis_window_seconds()
+        if type(duration) is not int or not 10 <= duration <= 3600 or duration % 10:
+            raise ConfigurationError(
+                "analysis_window_seconds must be a multiple of 10 between 10 and 3600"
+            )
+        thresholds = self.get_activity_thresholds()
+        if not isinstance(thresholds, dict) or any(
+            not isinstance(name, str)
+            or type(value) not in (int, float)
+            or not -160 <= value <= 0
+            for name, value in thresholds.items()
+        ):
+            raise ConfigurationError(
+                "activity_thresholds_dbfs must map camera names to dBFS thresholds (-160 to 0)"
+            )
+
         # Validate database_path
         db_path = app_config.get("database_path")
         if db_path is not None and not isinstance(db_path, str):
@@ -172,6 +188,12 @@ class Config:
     def get_mqtt_password(self) -> Optional[str]:
         """Get MQTT password."""
         return self.mqtt.get("password")
+
+    def get_analysis_window_seconds(self):
+        return self.app.get("analysis_window_seconds", 300)
+
+    def get_activity_thresholds(self):
+        return self.app.get("activity_thresholds_dbfs", {})
 
     def get_database_path(self) -> str:
         """Get database file path."""

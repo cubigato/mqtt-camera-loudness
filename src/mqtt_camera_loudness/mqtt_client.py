@@ -54,7 +54,7 @@ class MQTTClient:
         self.reconnect_backoff = 2.0  # Exponential backoff factor
 
         # Topic patterns
-        self.audio_topics = ["frigate/+/audio/dBFS", "frigate/+/audio/rms"]
+        self.audio_topics = ["frigate/+/audio/rms"]
 
         self._setup_client()
 
@@ -185,9 +185,15 @@ class MQTTClient:
         try:
             # Parse topic to extract camera name and metric type
             topic_parts = msg.topic.split("/")
-            if len(topic_parts) >= 4 and topic_parts[0] == "frigate":
+            if (
+                len(topic_parts) == 4
+                and topic_parts[0] == "frigate"
+                and topic_parts[1]
+                and topic_parts[2:] == ["audio", "rms"]
+                and not msg.retain
+            ):
                 camera_name = topic_parts[1]
-                metric_type = topic_parts[3]  # dBFS or rms
+                metric_type = topic_parts[3]
 
                 # Parse message payload
                 try:
@@ -197,11 +203,11 @@ class MQTTClient:
 
                     if isinstance(payload, dict) and "value" in payload:
                         value = payload["value"]
-                        if isinstance(value, (int, float, str)):
+                        if type(value) in (int, float, str):
                             loudness_value = float(value)
                         else:
                             raise ValueError(f"Invalid value type: {type(value)}")
-                    elif isinstance(payload, (int, float, str)):
+                    elif type(payload) in (int, float, str):
                         loudness_value = float(payload)
                     else:
                         raise ValueError(f"Unexpected payload format: {type(payload)}")

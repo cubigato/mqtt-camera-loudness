@@ -1,0 +1,14 @@
+mqtt:
+  server: mqtt://broker.example.org:1883
+  # user: monitor
+  # password: set-in-your-private-config
+app:
+  storage_mode: memory
+  memory_history_hours: 24
+  web_port: 8080
+  analysis_window_seconds: 300
+  # Keys are Frigate camera names. The fallback is -66.3 dBFS.
+  activity_thresholds_dbfs: {}
+  # Used in sqlite mode
+  database_path: /data/loudness.db
+  data_retention_days: 30

@@ -1,0 +1,24 @@
+services:
+  mqtt-camera-loudness:
+    image: ${LOUDNESS_IMAGE:-localhost/mqtt-camera-loudness:local}
+    build: .
+    restart: unless-stopped
+    working_dir: /data
+    ports:
+      - "${PUBLISH_PORT:-8080}:${APP_PORT:-8080}"
+    volumes:
+      - type: bind
+        source: ${CONFIG_FILE:-./config.yml}
+        target: /app/config.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - history:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:${APP_PORT:-8080}/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+volumes:
+  history:

@@ -52,13 +52,18 @@
             </div>
 
             <div class="tabs">
-                <div class="tab active" onclick="showTab('averaged', this)">
-                    10-min Averages
+                <div class="tab active" onclick="showTab('windows', this)">Traffic &amp; noise</div>
+                <div class="tab" onclick="showTab('averaged', this)">
+                    Historical averages
                 </div>
                 <div class="tab" onclick="showTab('raw', this)">Raw Data</div>
             </div>
 
-            <div id="averagedTab" class="tab-content active">
+            <div id="windowsTab" class="tab-content active">
+                <p id="windowStatus" aria-live="polite"></p>
+                <div class="chart-container"><canvas id="windowChart"></canvas></div>
+            </div>
+            <div id="averagedTab" class="tab-content">
                 <div class="chart-container">
                     <canvas id="averagedChart"></canvas>
                 </div>

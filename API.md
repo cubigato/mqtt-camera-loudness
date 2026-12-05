@@ -107,10 +107,18 @@ curl "http://localhost:8080/api/loudness/raw?camera=backyard&start=2024-01-15T10
 
 ---
 
+### GET /api/loudness/windows
+
+Returns completed RMS windows, newest first. Optional parameters are `camera`,
+`start`, `end` (inclusive ISO timestamps applied to the window end) and `limit`
+(default 1000). Each row contains `camera_name`, `window_end` (Unix seconds),
+`duration_seconds`, `sample_count`, `threshold_dbfs`, `coverage_ratio`,
+`activity_ratio` and `mean_square` (normalized linear power). Below 80% coverage
+the last two values are null. A valid silent window has zero for both.
+
 ### GET /api/loudness/averaged
 
-Get averaged loudness data from local history. The default averaging interval is
-10 minutes.
+Get historical arithmetic dBFS averages recorded by older versions.
 
 **Parameters:**
 
@@ -234,12 +242,17 @@ through the HTTP `Accept` header.
 
 | Gauge | Labels | Value |
 |-------|--------|-------|
+| `mqtt_camera_loudness_activity_ratio` | `camera` | Fraction of valid blocks above threshold in the last completed window |
+| `mqtt_camera_loudness_energy_dbfs` | `camera` | Equivalent level from mean squared RMS, −Inf for digital silence |
+| `mqtt_camera_loudness_coverage_ratio` | `camera` | Estimated fraction of the window observed |
+| `mqtt_camera_loudness_threshold_dbfs` | `camera` | Threshold used for that window |
+| `mqtt_camera_loudness_window_end_timestamp_seconds` | `camera` | UTC end time of that window |
 | `mqtt_camera_loudness_dbfs` | `camera` | Latest dBFS reading |
 | `mqtt_camera_loudness_rms` | `camera` | Latest RMS reading in the units reported by Frigate |
 | `mqtt_camera_loudness_last_received_timestamp_seconds` | `camera`, `metric` | Unix time when the monitor received that reading, with `metric` set to `dbfs` or `rms` |
 | `mqtt_camera_loudness_mqtt_connected` | None | 1 when the monitor is connected to its MQTT broker, 0 otherwise |
 
-The gauges use the latest MQTT reading at scrape time. The scraper assigns the
+Window gauges repeat until the next window is due (plus two seconds of scheduling tolerance). Activity and energy are omitted for coverage below 80%. Instantaneous gauges use the latest RMS reading at scrape time. The scraper assigns the
 sample timestamp, and quick changes between scrapes can be missed. Historical
 SQLite and RAM samples are available through the dashboard API. Live
 camera series appear when the monitor receives their first readings and expire
@@ -254,7 +267,7 @@ vmagent using `-promscrape.config`. Use the host and port the collector can reac
 ```yaml
 scrape_configs:
   - job_name: mqtt-camera-loudness
-    scrape_interval: 10s
+    scrape_interval: 15s
     metrics_path: /metrics
     static_configs:
       - targets: ["mqtt-camera-loudness:8080"]
@@ -310,7 +323,7 @@ Error responses include a descriptive error message in the `error` field.
 
 Loudness values are stored as floating-point numbers representing:
 - **dBFS** (decibels relative to full scale) - typically negative values
-- **Range**: Usually between -60 dB (very quiet) to 0 dB (maximum level)
+- **RMS** is in signed 16-bit PCM amplitude units, from 0 to 32768.
 
 ### Camera Names
 

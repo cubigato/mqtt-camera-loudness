@@ -1,5 +1,6 @@
 """Regression coverage for exporter negotiation and RAM-only monitoring."""
 
+import math
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
@@ -43,11 +44,11 @@ def test_exporter_observes_unthrottled_samples_and_negotiates_formats(
     assert dbfs_name + "{" not in client.get("/metrics").get_data(as_text=True)
 
     app.mqtt_client_instance.connected = True
-    app.data_processor_instance.process_loudness_data(name, -41.0, "dBFS")
-    app.data_processor_instance.process_loudness_data(name, 0.0, "dbfs")
+    app.data_processor_instance.process_loudness_data(name, 10.0, "rms")
+    app.data_processor_instance.process_loudness_data(name, 0.0, "rms")
     app.data_processor_instance.process_loudness_data(name, 0.3, "rms")
     app.data_processor_instance.process_loudness_data(name, float("nan"), "rms")
-    assert client.get("/api/loudness/raw?metric_type=dbfs").json["count"] == 1
+    assert client.get("/api/loudness/raw?metric_type=rms").json["count"] == 1
 
     openmetrics = "application/openmetrics-text; version=1.0.0"
     response = client.get("/metrics", headers={"Accept": openmetrics})
@@ -63,7 +64,7 @@ def test_exporter_observes_unthrottled_samples_and_negotiates_formats(
     ]
     by_name = {sample.name: sample for sample in samples}
     assert by_name[dbfs_name].labels == {"camera": name}
-    assert by_name[dbfs_name].value == 0.0
+    assert by_name[dbfs_name].value == pytest.approx(20 * math.log10(0.3 / 32768))
     assert by_name["mqtt_camera_loudness_rms"].value == 0.3
     assert by_name["mqtt_camera_loudness_mqtt_connected"].value == 1
     timestamps = [
@@ -124,6 +125,7 @@ def test_memory_api_order_filters_statistics_and_expiry(monitoring_app, monkeypa
         "history_hours": 6,
         "raw_count": 3,
         "averaged_count": 2,
+        "window_count": 0,
     }
 
     clock.now.return_value = now + timedelta(seconds=1)
@@ -171,6 +173,10 @@ def test_memory_raw_stream_crosses_batch_boundaries(monitoring_app):
         ("memory_history_hours", "0"),
         ("memory_history_hours", "721"),
         ("metrics_stale_after_seconds", "true"),
+        ("analysis_window_seconds", "15"),
+        ("analysis_window_seconds", "0"),
+        ("activity_thresholds_dbfs", "{street: .nan}"),
+        ("activity_thresholds_dbfs", "{street: true}"),
     ],
 )
 def test_reject_invalid_exporter_and_history_settings(tmp_path, setting, value):

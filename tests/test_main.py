@@ -125,7 +125,7 @@ app:
         # Check data processor
         assert app.data_processor_instance == mock_dp
         mock_dp_class.assert_called_once_with(
-            storage_manager=mock_storage, buffer_duration_minutes=10, metrics=ANY
+            storage_manager=mock_storage, window_seconds=300, thresholds={}, metrics=ANY
         )
 
         # Check MQTT client

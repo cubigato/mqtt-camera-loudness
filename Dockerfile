@@ -34,7 +34,7 @@ VOLUME ["/data"]
 
 # Probe the default port and the common alternative.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -fsS --max-time 4 http://localhost:8080/api/status \
-        || curl -fsS --max-time 4 http://localhost:8081/api/status
+    CMD curl -fsS --max-time 4 http://localhost:8080/healthz \
+        || curl -fsS --max-time 4 http://localhost:8081/healthz
 
 CMD ["mqtt-camera-loudness", "-c", "/app/config.yml"]

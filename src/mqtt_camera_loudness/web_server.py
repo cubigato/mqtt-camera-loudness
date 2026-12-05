@@ -119,6 +119,10 @@ class WebServer:
             static_dir = Path(__file__).parent / "static"
             return send_from_directory(static_dir, filename)
 
+        @self.app.route("/healthz")
+        def health():
+            return "", 204
+
         @self.app.route("/metrics")
         def metrics():
             use_openmetrics = False
@@ -211,6 +215,20 @@ class WebServer:
             except Exception as e:
                 self.logger.error(f"Error getting raw loudness data: {e}")
                 return jsonify({"success": False, "error": str(e)}), 500
+
+        @self.app.route("/api/loudness/windows")
+        def api_windows():
+            try:
+                start, end, limit = _parse_loudness_query()
+            except ValueError as error:
+                return jsonify({"success": False, "error": str(error)}), 400
+            rows = self.storage_manager.get_windows(
+                request.args.get("camera"),
+                start.replace(tzinfo=timezone.utc).timestamp() if start else None,
+                end.replace(tzinfo=timezone.utc).timestamp() if end else None,
+                limit,
+            )
+            return jsonify(success=True, data=rows, count=len(rows))
 
         @self.app.route("/api/loudness/averaged")
         def api_loudness_averaged():

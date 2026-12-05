@@ -14,59 +14,26 @@ dashboard using SQLite or RAM.
 - Handles reconnection logic
 - Emits received loudness data to the data processor
 
-**MQTT Topics Pattern:**
-- `frigate/+/audio/dBFS` - Audio level in dBFS for each camera
-- `frigate/+/audio/rms` - RMS audio level for each camera (if available)
+The client subscribes to `frigate/+/audio/rms`. It discards replayed retained
+messages. Frigate calculates dBFS from the same signed 16-bit RMS input.
+[Frigate audio-level calculation](https://github.com/blakeblackshear/frigate/blob/v0.17.0/frigate/events/audio.py#L263-L278) · [Frigate block duration and full scale](https://github.com/blakeblackshear/frigate/blob/v0.17.0/frigate/const.py#L58-L61)
 
 ### 2. Data Processor Module (`data_processor.py`)
-- Receives raw loudness values from MQTT client
-- Maintains in-memory buffer for 10-minute interval calculations
-- Calculates rolling averages every 10 minutes
-- Forwards data to storage module
-- Updates the latest sample used by the exporter for each MQTT reading
 
-**In-Memory Structure:**
-```python
-{
-    "camera_name": {
-        "buffer": [],  # List of (timestamp, loudness) tuples
-        "last_average_time": datetime
-    }
-}
-```
+Each camera has one UTC-aligned window. The processor sums normalized squared
+RMS values, counts all blocks and counts those exceeding the camera threshold.
+Arrival times place blocks into ten-second slots. Each slot contributes at most
+ten seconds of estimated coverage using Frigate's 0.975-second block size.
+A background thread closes elapsed windows even if a camera stops publishing.
+A window with under 80% coverage records its quality and suppresses its derived values.
+A restart discards the open window. No windows are fabricated during outages.
 
 ### 3. Dashboard History
 
-Both backends store throttled raw readings and completed dBFS averages. They
-support the same camera, time-range, and statistics queries.
-
-- `storage.py` uses SQLite by default and handles initialization, migrations,
-  and scheduled retention.
-- `memory_storage.py` stores each camera and metric in sorted packed arrays.
-  Reads exclude expired entries, and periodic cleanup releases old records
-  in the absence of MQTT traffic.
-
-**SQLite Schema:**
-```sql
--- Raw loudness data
-CREATE TABLE loudness_raw (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    camera_name TEXT NOT NULL,
-    timestamp DATETIME NOT NULL,  -- Stored in UTC format
-    loudness_value REAL NOT NULL,
-    INDEX idx_camera_time (camera_name, timestamp)
-);
-
--- 10-minute averages
-CREATE TABLE loudness_averages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    camera_name TEXT NOT NULL,
-    timestamp DATETIME NOT NULL,  -- Stored in UTC format
-    average_loudness REAL NOT NULL,
-    sample_count INTEGER NOT NULL,
-    INDEX idx_camera_time (camera_name, timestamp)
-);
-```
+SQLite uses `loudness_raw` for one RMS reading per ten-second slot and `rms_windows`
+for completed windows keyed by UTC end time and camera. SQLite retention covers
+both tables and the historical `loudness_averages` table. RAM mode keeps raw
+values in packed arrays and windows in per-camera deques with time-based expiry.
 
 ### 4. Web Dashboard (`web_server.py`)
 - Minimal Flask server
@@ -78,6 +45,7 @@ CREATE TABLE loudness_averages (
 **API Endpoints:**
 - `GET /api/cameras` - List available cameras
 - `GET /api/loudness/raw?camera=X&start=Y&end=Z` - Raw data
+- `GET /api/loudness/windows` - Completed RMS analysis windows
 - `GET /api/loudness/averaged?camera=X&start=Y&end=Z` - Averaged data
 - `GET /metrics` - Prometheus text 0.0.4 or OpenMetrics 1.0
 
@@ -146,7 +114,7 @@ app:
   storage_mode: sqlite
   database_path: ./loudness.db
   web_port: 8080
-  buffer_duration_minutes: 10
+  analysis_window_seconds: 300
   data_retention_days: 30
   memory_history_hours: 24
   metrics_stale_after_seconds: 120
@@ -167,7 +135,7 @@ The system follows a UTC-first approach for all timestamp storage and processing
 
 **Backend (Python):**
 - All timestamps use `datetime.now(timezone.utc)` for consistency
-- Database stores all timestamps in UTC format (ISO 8601)
+- Database stores UTC timestamps (Unix seconds for window ends, ISO 8601 for raw and legacy records)
 - API responses return UTC timestamps
 - No local timezone dependencies in backend logic
 

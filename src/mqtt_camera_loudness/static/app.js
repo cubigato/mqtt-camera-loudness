@@ -1,3 +1,4 @@
+let windowChart = null;
 let rawChart = null;
 let averagedChart = null;
 let autoRefreshInterval = null;
@@ -127,11 +128,15 @@ async function refreshData() {
       endTimeUTC.toISOString(),
     );
 
-    // Load data
-    const loadChart = document.getElementById("rawTab").classList.contains("active")
-      ? loadRawData
-      : loadAveragedData;
-    await Promise.all([loadChart(camera, startTimeUTC, endTimeUTC), loadStats(camera)]);
+    const tab = document.querySelector(".tab-content.active").id;
+    document.getElementById("statsContainer").style.display = tab === "averagedTab" ? "" : "none";
+    if (tab === "windowsTab") {
+      await loadWindows(camera, startTimeUTC, endTimeUTC);
+    } else if (tab === "rawTab") {
+      await loadRawData(camera, startTimeUTC, endTimeUTC);
+    } else {
+      await Promise.all([loadAveragedData(camera, startTimeUTC, endTimeUTC), loadStats(camera)]);
+    }
   } catch (error) {
     console.error("Error in refreshData:", error);
     showError("Error loading data: " + error.message);
@@ -140,12 +145,61 @@ async function refreshData() {
   }
 }
 
+async function loadWindows(camera, start, end) {
+  const params = new URLSearchParams({start: start.toISOString(), end: end.toISOString(), limit: "200000"});
+  if (camera) params.set("camera", camera);
+  const response = await fetch(`/api/loudness/windows?${params}`);
+  const result = await response.json();
+  if (!result.success) throw new Error(result.error);
+  const series = new Map();
+  let sparse = 0;
+  for (const row of result.data.reverse()) {
+    const x = row.window_end * 1000;
+    if (!series.has(row.camera_name)) series.set(row.camera_name, {activity: [], energy: []});
+    const {activity, energy} = series.get(row.camera_name);
+    const previous = activity.at(-1);
+    if (previous && x - previous.x > row.duration_seconds * 1000) {
+      activity.push({x: previous.x + 1, y: null});
+      energy.push({x: previous.x + 1, y: null});
+    }
+    if (row.activity_ratio === null) sparse++;
+    activity.push({x, y: row.activity_ratio === null ? null : row.activity_ratio * 100});
+    energy.push({x, y: row.mean_square > 0 ? 10 * Math.log10(row.mean_square) : null});
+  }
+  document.getElementById("windowStatus").textContent = result.count
+    ? `${result.count} completed windows · ${sparse} below 80% coverage`
+    : "Waiting for a completed window in this time range.";
+  if (windowChart) windowChart.destroy();
+  const datasets = [];
+  for (const [name, values] of series) {
+    const color = `hsl(${(datasets.length * 69 + 200) % 360} 65% 50%)`;
+    datasets.push(
+      {label: name + " activity (%)", data: values.activity, yAxisID: "activity", borderColor: color},
+      {label: name + " energy (dBFS)", data: values.energy, yAxisID: "energy", borderColor: color, borderDash: [4, 3]},
+    );
+  }
+  const theme = getThemeAwareChartOptions();
+  windowChart = new Chart(document.getElementById("windowChart"), {
+    type: "line", data: {datasets},
+    options: {...theme, responsive: true, maintainAspectRatio: false, parsing: false, animation: false,
+      plugins: {...theme.plugins, tooltip: {...theme.plugins.tooltip, callbacks: {
+        title: items => items.length ? new Date(items[0].parsed.x).toLocaleString() : "",
+      }}},
+      scales: {
+        x: timeAxis(theme, start, end),
+        activity: {...theme.scales.y, min: 0, max: 100, title: {display: true, text: "Time above threshold (%)"}},
+        energy: {...theme.scales.y, position: "right", grid: {drawOnChartArea: false}, title: {display: true, text: "Energy-equivalent level (dBFS)"}},
+      }
+    },
+  });
+}
+
 async function loadRawData(camera, startTime, endTime) {
   const params = new URLSearchParams({
     start: startTime.toISOString(),
     end: endTime.toISOString(),
     limit: "200000",
-    metric_type: "dBFS",
+    metric_type: "rms",
   });
 
   if (camera) {
@@ -162,7 +216,7 @@ async function loadRawData(camera, startTime, endTime) {
     if (data.data.length === 0) {
       console.warn("No raw data found for the selected criteria");
     }
-    updateRawChart(data.data);
+    updateRawChart(data.data, startTime, endTime);
   } else {
     throw new Error(data.error);
   }
@@ -214,136 +268,32 @@ async function loadStats(camera) {
   }
 }
 
-function updateRawChart(data) {
-  try {
-    console.log("updateRawChart called with", data.length, "records");
+function timeAxis(theme, start, end) {
+  const format = new Intl.DateTimeFormat([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  return {...theme.scales.x, type: "linear", min: +start, max: +end,
+    ticks: {...theme.scales.x.ticks, maxTicksLimit: 7, callback: x => format.format(x)}};
+}
 
-    const canvas = document.getElementById("rawChart");
-    if (!canvas) {
-      console.error("Raw chart canvas not found!");
-      return;
-    }
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      console.error("Could not get 2d context from raw chart canvas!");
-      return;
-    }
-
-    // Safely destroy existing chart
-    if (rawChart) {
-      console.log("Destroying existing raw chart");
-      rawChart.destroy();
-      rawChart = null;
-    }
-
-    console.log("Raw data received:", data.length, "records");
-
-    // Check if data is empty
-    if (data.length === 0) {
-      console.warn("No raw data to display");
-      return;
-    }
-
-    // Filter for dBFS data only and create chart points
-    const points = [];
-    data.forEach((record) => {
-      // Only process dBFS data, skip RMS
-      if (record.metric_type?.toLowerCase() === "dbfs") {
-        // Parse UTC timestamp from database and convert to Date object
-        const timestamp = new Date(record.timestamp.replace("+00:00", "Z"));
-        const loudness = parseFloat(record.loudness_value);
-
-        if (!isNaN(loudness) && !isNaN(timestamp.getTime())) {
-          points.push({
-            x: timestamp,
-            y: loudness,
-          });
-        }
-      }
-    });
-
-    console.log("Processed", points.length, "dBFS points for chart");
-
-    // Sort by timestamp chronologically (oldest to newest for chart display)
-    // Database returns newest first, but charts need chronological order
-    points.sort((a, b) => a.x.getTime() - b.x.getTime());
-
-    if (points.length === 0) {
-      console.warn("No dBFS data found for selected time range");
-      return;
-    }
-
-    // Limit points for performance - sample if too many
-    const maxPoints = 5000;
-    let sampledPoints = points;
-    if (points.length > maxPoints) {
-      const sampleRate = Math.ceil(points.length / maxPoints);
-      sampledPoints = points.filter((_, index) => index % sampleRate === 0);
-      console.log(
-        `Sampled ${sampledPoints.length} from ${points.length} points (every ${sampleRate}th point)`,
-      );
-    }
-
-    // Create optimized labels with date only on first tick and day changes
-    const chartData = sampledPoints.map((point, index) => ({
-      x: createOptimizedTimeLabel(point.x, index, sampledPoints),
-      y: point.y,
-    }));
-
-    const themeOptions = getThemeAwareChartOptions();
-
-    rawChart = new Chart(ctx, {
-      type: "line",
-      data: {
-        labels: chartData.map((d) => d.x),
-        datasets: [
-          {
-            label: "Loudness (dBFS)",
-            data: chartData.map((d) => d.y),
-            borderColor: "#FF6384",
-            backgroundColor: "#FF638420",
-            fill: false,
-            tension: 0.1,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        ...themeOptions,
-        scales: {
-          ...themeOptions.scales,
-          x: {
-            ...themeOptions.scales.x,
-            title: {
-              ...themeOptions.scales.x.title,
-              display: true,
-              text: `Date & Time (${Intl.DateTimeFormat().resolvedOptions().timeZone})`,
-            },
-            ticks: {
-              ...themeOptions.scales.x.ticks,
-              ...getTickConfigForTimeRange(),
-            },
-          },
-          y: {
-            ...themeOptions.scales.y,
-            title: {
-              ...themeOptions.scales.y.title,
-              display: true,
-              text: "Loudness (dBFS)",
-            },
-            beginAtZero: false,
-          },
-        },
-      },
-    });
-
-    console.log("Raw chart created successfully with", points.length, "points");
-  } catch (error) {
-    console.error("Error creating raw chart:", error);
-    showError("Failed to create raw data chart: " + error.message);
+function updateRawChart(data, start, end) {
+  if (rawChart) rawChart.destroy();
+  const cameras = new Map();
+  for (const row of data.reverse()) {
+    if (!cameras.has(row.camera_name)) cameras.set(row.camera_name, []);
+    cameras.get(row.camera_name).push({x: Date.parse(row.timestamp), y: row.loudness_value});
   }
+  const datasets = [];
+  for (const [camera, points] of cameras) {
+    const stride = Math.max(1, Math.ceil(points.length / 5000));
+    datasets.push({label: camera + " RMS", data: points.filter((_, i) => i % stride === 0),
+      borderColor: `hsl(${(datasets.length * 138 + 200) % 360} 65% 50%)`, showLine: false});
+  }
+  const theme = getThemeAwareChartOptions();
+  rawChart = new Chart(document.getElementById("rawChart"), {
+    type: "scatter", data: {datasets},
+    options: {...theme, maintainAspectRatio: false, parsing: false, animation: false,
+      scales: {x: timeAxis(theme, start, end), y: {...theme.scales.y, beginAtZero: true,
+        title: {...theme.scales.y.title, display: true, text: "RMS (PCM units)"}}}}
+  });
 }
 
 function updateAveragedChart(data) {

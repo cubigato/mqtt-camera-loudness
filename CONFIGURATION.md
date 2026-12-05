@@ -18,7 +18,7 @@ app:
   storage_mode: sqlite
   database_path: ./loudness.db
   web_port: 8080
-  buffer_duration_minutes: 10
+  analysis_window_seconds: 300
   data_retention_days: 30
   memory_history_hours: 24
   metrics_stale_after_seconds: 120
@@ -77,7 +77,7 @@ mqtt:
 - For `mqtts://`, the broker hostname and certificate must validate against the
   system trust store. Install your CA certificate there if you use a private CA.
 - If `user` and `password` are omitted, anonymous connection is attempted
-- The application subscribes to topics: `frigate/+/audio/dBFS` and `frigate/+/audio/rms`
+- The application subscribes to `frigate/+/audio/rms` and derives dBFS locally.
 
 ### Application Section
 
@@ -87,7 +87,7 @@ Controls application behavior, storage, and web interface settings.
 app:
   database_path: ./loudness.db
   web_port: 8080
-  buffer_duration_minutes: 10
+  analysis_window_seconds: 300
   data_retention_days: 30
   log_level: INFO
 ```
@@ -99,7 +99,8 @@ app:
 | `storage_mode` | string | No | `sqlite` | Use persistent SQLite history or `memory` for RAM-only history |
 | `database_path` | string | No | `./loudness.db` | Path to SQLite database file in `sqlite` mode |
 | `web_port` | integer | No | `8080` | Port for web dashboard and API |
-| `buffer_duration_minutes` | integer | No | `10` | Interval for calculating averages |
+| `analysis_window_seconds` | integer | No | `300` | Duration of fixed RMS analysis windows |
+| `activity_thresholds_dbfs` | map | No | `{}` | Per-camera overrides for the −66.3 dBFS activity threshold |
 | `data_retention_days` | integer | No | `30` | Days of SQLite history before cleanup |
 | `memory_history_hours` | integer | No | `24` | Hours of RAM history, from 1 through 720 |
 | `metrics_stale_after_seconds` | integer | No | `120` | Maximum age of an MQTT reading on `/metrics` |
@@ -118,30 +119,26 @@ app:
 ```
 
 RAM mode starts with empty history on each restart. It leaves any existing SQLite
-database untouched and expires old raw and averaged records even when MQTT is idle.
+database untouched and expires old raw readings and windows even when MQTT is idle.
 `database_path` and `data_retention_days` apply to SQLite mode. Run the MQTT
 monitor and dashboard together in RAM mode so both share the same process.
 The dashboard offers the configured history window, and VictoriaMetrics can
 retain scrapes for longer independently.
 
-The table shows a synthetic measurement on Linux with CPython 3.13, ten cameras,
-both dBFS and RMS stored every ten seconds, and one dBFS average per camera every
-ten minutes. Process RSS growth was measured from an empty history after filling
-the window and pruning expired samples.
+With ten cameras and continuous input, each hour holds 3,600 raw RMS readings and
+120 five-minute windows. The following synthetic measurement used CPython 3.13
+on Linux and compared process RSS before and after filling history. Budget
+additional RAM for the interpreter, server and concurrent dashboard requests.
 
-| History | Raw readings | Packed history arrays | Process RSS growth |
-|---------|--------------|-----------------------|--------------------|
-| 6 hours | 43,200 | 1.1 MiB | 1.5 MiB |
-| 24 hours | 172,800 | 4.2 MiB | 5.4 MiB |
-| 7 days | 1,209,600 | 29.2 MiB | 36.8 MiB |
-| 30 days | 5,184,000 | 125.1 MiB | 139.6 MiB |
+| History | Approximate raw readings | Completed windows | Additional RSS |
+|---------|-------------------------:|------------------:|---------------:|
+| 6 hours | 21,600 | 720 | 1.1 MiB |
+| 24 hours | 86,400 | 2,880 | 3.9 MiB |
+| 7 days | 604,800 | 20,160 | 29.8 MiB |
+| 30 days | 2,592,000 | 86,400 | 107 MiB |
 
-These measurements cover stored history. The pending-average buffer also uses
-RAM based on the MQTT publish rate. In the 24-hour test, an all-camera raw
-request streamed 14.7 MiB of JSON and raised peak RSS by about 18 MiB.
-The dashboard loads only the selected chart and defaults to averaged data.
-Select one camera for detailed raw views across longer windows. The dashboard
-raw request returns at most 200,000 of the most recent matching readings.
+The dashboard opens on completed windows. The raw view requests up to 200,000
+readings. Select a camera for a detailed view across longer intervals.
 
 ### Metrics freshness
 
@@ -192,26 +189,24 @@ web_port: 9001
 - Port must not be in use by another application
 - Consider firewall rules for remote access
 
-### buffer_duration_minutes
+### Analysis windows and thresholds
 
-Time interval for calculating averaged loudness values.
-
-**Examples:**
 ```yaml
-# Default 10-minute averages
-buffer_duration_minutes: 10
-
-# 5-minute intervals for more granular data
-buffer_duration_minutes: 5
-
-# 30-minute intervals for less storage
-buffer_duration_minutes: 30
+app:
+  analysis_window_seconds: 300
+  activity_thresholds_dbfs:
+    driveway: -66.3
 ```
 
-**Notes:**
-- Affects storage space requirements
-- Shorter intervals = more detailed data but larger database
-- Cannot be changed without affecting existing averaged data
+Choose a multiple of ten seconds from 10 to 3600. Five minutes balances response
+time with stability for a street activity proxy. A 15-second scrape interval leaves
+several opportunities to ingest each completed five-minute window. When shortening
+the window, shorten the scrape interval as well. The legacy `buffer_duration_minutes`
+option has no effect on the new windows.
+
+Set camera thresholds between −160 and 0 dBFS. The default −66.3 dBFS is approximately
+6 dB above the original installation's quiet-night floor. Use a fixed threshold per
+camera to keep different times comparable and review it after microphone gain changes.
 
 ### data_retention_days
 
@@ -235,7 +230,7 @@ data_retention_days: 0
 **Notes:**
 - Set to `0` to disable automatic cleanup
 - Cleanup runs at startup and hourly during full MQTT monitoring
-- Both raw and averaged data are affected
+- Raw readings, current windows and historical averages are affected
 
 ### log_level
 
@@ -270,7 +265,7 @@ mqtt:
 app:
   database_path: ./dev_loudness.db
   web_port: 8080
-  buffer_duration_minutes: 5
+  analysis_window_seconds: 300
   data_retention_days: 7
   log_level: DEBUG
 ```
@@ -286,7 +281,7 @@ mqtt:
 app:
   database_path: /var/lib/mqtt-camera-loudness/loudness.db
   web_port: 8080
-  buffer_duration_minutes: 10
+  analysis_window_seconds: 300
   data_retention_days: 90
   log_level: INFO
 ```
@@ -302,7 +297,7 @@ mqtt:
 app:
   database_path: /data/loudness.db
   web_port: 8080
-  buffer_duration_minutes: 10
+  analysis_window_seconds: 300
   data_retention_days: 30
   log_level: INFO
 ```
@@ -354,43 +349,10 @@ mqtt-camera-loudness-web -c ./production-config.yml
 
 ## Storage Requirements
 
-Storage space depends on your configuration:
-
-**Raw Data:**
-- Typical size: ~100 bytes per measurement
-- 1 measurement per second = ~8.6 MB per day per camera
-- 10 cameras for 30 days ≈ 2.6 GB
-
-**Averaged Data:**
-- Typical size: ~80 bytes per average
-- 10-minute intervals = 144 records per day per camera
-- 10 cameras for 30 days ≈ 3.5 MB
-
-**Database Overhead:**
-- SQLite indexes and metadata: ~10-20% additional space
-
-## Performance Tuning
-
-### High-Volume Environments
-
-For systems with many cameras or frequent updates:
-
-```yaml
-app:
-  buffer_duration_minutes: 15  # Reduce averaging frequency
-  data_retention_days: 14      # Shorter retention
-```
-
-### Low-Resource Systems
-
-For systems with limited storage or processing power:
-
-```yaml
-app:
-  buffer_duration_minutes: 30  # Less frequent processing
-  data_retention_days: 7       # Minimal storage
-  log_level: WARNING           # Reduce logging overhead
-```
+Continuous input adds up to 8,640 raw RMS records and 288 five-minute window
+records per camera each day. SQLite file size depends on indexes, camera names,
+retention and historical records. See the RAM history measurements above for
+the memory backend.
 
 ## Security Considerations
 
@@ -440,38 +402,15 @@ chown mqtt-loudness:mqtt-loudness config.yml
 
 ### Docker Configuration Validation
 
-For Docker deployments, you can validate your configuration:
+Validate the Compose file, build the image, then load the private configuration
+using the container's runtime user. The check reports errors without printing the
+broker credentials.
 
 ```bash
-# Test configuration by running container with dry-run
-docker run --rm \
-  -v $(pwd)/config.yml:/app/config.yml:ro \
-  mqtt-camera-loudness \
-  mqtt-camera-loudness --help
-
-# Check if container can read config file
-docker run --rm \
-  -v $(pwd)/config.yml:/app/config.yml:ro \
-  mqtt-camera-loudness \
-  cat /app/config.yml
+docker compose config --quiet
+docker compose build
+docker compose run --rm --no-deps mqtt-camera-loudness python -c 'from mqtt_camera_loudness.config import Config; Config("/app/config.yml").load()'
 ```
-
-### Configuration Testing
-
-Test your configuration without starting the full application:
-
-```bash
-# Test MQTT connection only
-mqtt-camera-loudness --test-mqtt
-
-# Test database access only
-mqtt-camera-loudness --test-database
-
-# Validate configuration file
-mqtt-camera-loudness --validate-config
-```
-
-Note: These test commands are conceptual - the current application doesn't implement them, but they represent good practices for configuration validation.
 
 ### Dockerfile Dependencies
 

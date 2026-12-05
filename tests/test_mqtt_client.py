@@ -96,8 +96,7 @@ class TestMQTTClient:
 
         assert client.connected is True
         # Should subscribe to audio topics
-        expected_calls = [(("frigate/+/audio/dBFS",),), (("frigate/+/audio/rms",),)]
-        mock_client.subscribe.assert_has_calls(expected_calls, any_order=True)
+        mock_client.subscribe.assert_called_once_with("frigate/+/audio/rms")
 
     def test_on_connect_failure(self):
         """Test failed connection callback."""
@@ -129,16 +128,13 @@ class TestMQTTClient:
         client = MQTTClient("mqtt://localhost:1883", data_processor=data_processor)
 
         # Create mock message
-        mock_msg = Mock()
+        mock_msg = Mock(retain=False)
         mock_msg.topic = "frigate/camera1/audio/dBFS"
         mock_msg.payload.decode.return_value = "-20.5"
 
         client._on_message_impl(None, None, mock_msg, None)
 
-        # Verify data processor was called
-        data_processor.process_loudness_data.assert_called_once_with(
-            camera_name="camera1", loudness_value=-20.5, metric_type="dBFS"
-        )
+        data_processor.process_loudness_data.assert_not_called()
 
     def test_on_message_rms(self):
         """Test message processing for RMS data."""
@@ -146,7 +142,7 @@ class TestMQTTClient:
         client = MQTTClient("mqtt://localhost:1883", data_processor=data_processor)
 
         # Create mock message
-        mock_msg = Mock()
+        mock_msg = Mock(retain=False)
         mock_msg.topic = "frigate/camera2/audio/rms"
         mock_msg.payload.decode.return_value = "0.025"
 
@@ -163,15 +159,15 @@ class TestMQTTClient:
         client = MQTTClient("mqtt://localhost:1883", data_processor=data_processor)
 
         # Create mock message with JSON payload
-        mock_msg = Mock()
-        mock_msg.topic = "frigate/camera1/audio/dBFS"
-        mock_msg.payload.decode.return_value = '{"value": -18.5}'
+        mock_msg = Mock(retain=False)
+        mock_msg.topic = "frigate/camera1/audio/rms"
+        mock_msg.payload.decode.return_value = '{"value": 18.5}'
 
         client._on_message_impl(None, None, mock_msg, None)
 
         # Verify data processor was called with extracted value
         data_processor.process_loudness_data.assert_called_once_with(
-            camera_name="camera1", loudness_value=-18.5, metric_type="dBFS"
+            camera_name="camera1", loudness_value=18.5, metric_type="rms"
         )
 
     def test_on_message_invalid_topic(self):
@@ -180,7 +176,7 @@ class TestMQTTClient:
         client = MQTTClient("mqtt://localhost:1883", data_processor=data_processor)
 
         # Create mock message with invalid topic
-        mock_msg = Mock()
+        mock_msg = Mock(retain=False)
         mock_msg.topic = "invalid/topic"
         mock_msg.payload.decode.return_value = "-20.5"
 
@@ -195,8 +191,8 @@ class TestMQTTClient:
         client = MQTTClient("mqtt://localhost:1883", data_processor=data_processor)
 
         # Create mock message with invalid payload
-        mock_msg = Mock()
-        mock_msg.topic = "frigate/camera1/audio/dBFS"
+        mock_msg = Mock(retain=False)
+        mock_msg.topic = "frigate/camera1/audio/rms"
         mock_msg.payload.decode.return_value = "invalid_float"
 
         client._on_message_impl(None, None, mock_msg, None)
@@ -246,7 +242,7 @@ class TestMQTTClient:
             "running": True,
             "broker_host": "localhost",
             "broker_port": 1883,
-            "subscribed_topics": ["frigate/+/audio/dBFS", "frigate/+/audio/rms"],
+            "subscribed_topics": ["frigate/+/audio/rms"],
         }
 
         assert status == expected_status

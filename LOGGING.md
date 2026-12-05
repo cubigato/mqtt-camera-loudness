@@ -58,24 +58,7 @@ The application creates log files in the working directory:
 
 ### Log File Rotation
 
-Currently, log files grow indefinitely. For production deployments, consider using external log rotation tools like `logrotate` on Linux systems.
-
-**Example logrotate configuration** (`/etc/logrotate.d/mqtt-camera-loudness`):
-```
-/path/to/mqtt-camera-loudness/*.log {
-    daily
-    rotate 30
-    compress
-    delaycompress
-    missingok
-    notifempty
-    create 644 mqtt-loudness mqtt-loudness
-    postrotate
-        # Send HUP signal to reload logs if needed
-        /bin/kill -HUP $(cat /var/run/mqtt-camera-loudness.pid) 2>/dev/null || true
-    endscript
-}
-```
+The monitor rotates `mqtt-camera-loudness.log` at 5 MiB and retains two backups. Under Compose these files live in the data volume.
 
 ## Log Format
 

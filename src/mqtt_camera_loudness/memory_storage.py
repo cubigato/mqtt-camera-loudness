@@ -1,6 +1,7 @@
 """Bounded, in-process dashboard history with no SQLite connections."""
 
 from array import array
+from collections import deque
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from heapq import merge
@@ -82,6 +83,7 @@ class MemoryStorage:
         self._retention = timedelta(hours=history_hours) // MICROSECOND
         self._raw: Dict[Tuple[str, str], _Series] = {}
         self._averages: Dict[Tuple[str, str], _Series] = {}
+        self._windows = {}
         self._raw_ids = count(1)
         self._average_ids = count(1)
         self._lock = Lock()
@@ -127,6 +129,11 @@ class MemoryStorage:
 
     def _prune_locked(self) -> None:
         cutoff = _timestamp(datetime.now(timezone.utc)) - self._retention
+        for camera, rows in list(self._windows.items()):
+            while rows and rows[0]["window_end"] * 1000000 < cutoff:
+                rows.popleft()
+            if not rows:
+                del self._windows[camera]
         for table in (self._raw, self._averages):
             for key in list(table):
                 if not table[key].expire(cutoff):
@@ -204,11 +211,36 @@ class MemoryStorage:
             ), camera, _ in rows
         ]
 
+    def store_window(self, row):
+        with self._lock:
+            rows = self._windows.setdefault(row["camera_name"], deque())
+            if rows and rows[-1]["window_end"] == row["window_end"]:
+                rows.pop()
+            rows.append(row.copy())
+
+    def get_windows(self, camera, start, end, limit):
+        with self._lock:
+            self._prune_locked()
+            streams = [
+                reversed(rows)
+                for name, rows in sorted(self._windows.items())
+                if not camera or name == camera
+            ]
+            ordered = merge(*streams, key=lambda row: row["window_end"], reverse=True)
+            selected = (
+                row
+                for row in ordered
+                if (start is None or row["window_end"] >= start)
+                and (end is None or row["window_end"] <= end)
+            )
+            return list(islice(selected, limit))
+
     def get_available_cameras(self):
         with self._lock:
             self._prune_locked()
             return sorted(
                 {camera for camera, _ in self._raw.keys() | self._averages.keys()}
+                | self._windows.keys()
             )
 
     def get_data_statistics(self, camera_name=None):
@@ -264,6 +296,7 @@ class MemoryStorage:
                 "raw_count": sum(
                     len(data.timestamps) - data.first for data in self._raw.values()
                 ),
+                "window_count": sum(map(len, self._windows.values())),
                 "averaged_count": sum(
                     len(data.timestamps) - data.first
                     for data in self._averages.values()
@@ -272,5 +305,6 @@ class MemoryStorage:
 
     def close(self) -> None:
         with self._lock:
+            self._windows.clear()
             self._raw.clear()
             self._averages.clear()
