@@ -187,7 +187,7 @@ async function loadWindows(camera, start, end) {
       }}},
       scales: {
         x: timeAxis(theme, start, end),
-        activity: {...theme.scales.y, min: 0, max: 100, title: {display: true, text: "Time above threshold (%)"}},
+        activity: {...theme.scales.y, position: "left", min: 0, max: 100, title: {display: true, text: "Time above threshold (%)"}},
         energy: {...theme.scales.y, position: "right", grid: {drawOnChartArea: false}, title: {display: true, text: "Energy-equivalent level (dBFS)"}},
       }
     },
